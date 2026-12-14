@@ -1,0 +1,37 @@
+# 项目已从 ai-travel-planner 改名为 TripTrace；固定 compose 项目名以复用原有数据卷 ai-travel-planner_pgdata，避免新建空库。
+name: ai-travel-planner
+
+services:
+  # PostgreSQL 16 + pgvector 扩展（RAG 向量库）
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: travel-postgres
+    environment:
+      POSTGRES_DB: travel
+      POSTGRES_USER: travel
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-change-me}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U travel -d travel"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Ollama 本地大模型（可选：--profile ollama 启动）
+  ollama:
+    image: ollama/ollama:latest
+    container_name: travel-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    profiles:
+      - ollama
+
+volumes:
+  pgdata:
+  ollama_data:
