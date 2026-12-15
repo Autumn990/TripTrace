@@ -1,0 +1,5 @@
+-- 阶段十：收藏地点补充分类、个人推荐评分与标签字段（向后兼容旧记录）
+ALTER TABLE favorite_place
+    ADD COLUMN IF NOT EXISTS category VARCHAR(32) NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS rating   DOUBLE PRECISION,
+    ADD COLUMN IF NOT EXISTS tags     VARCHAR(255) NOT NULL DEFAULT '';

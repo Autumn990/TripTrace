@@ -1,0 +1,2 @@
+ALTER TABLE travel_post
+    ADD COLUMN IF NOT EXISTS images JSONB NOT NULL DEFAULT '[]'::jsonb;

@@ -1,0 +1,123 @@
+server:
+  port: 8080
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 25MB
+
+spring:
+  application:
+    name: ai-travel-planner
+
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:travel}
+    username: ${DB_USER:travel}
+    password: ${DB_PASSWORD:change-me}
+    hikari:
+      maximum-pool-size: 10
+
+  # Flyway：只管理业务表（V1__business_tables.sql）；vector_store 由 Spring AI 自动建，互不干涉。
+  # 已有库存在 vector_store 表，首次启用需 baseline-on-migrate 把现有 schema 标记为基线。
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    baseline-version: 0
+    locations: classpath:db/migration
+
+  ai:
+    # ===== Qwen：阿里云百炼 DashScope OpenAI 兼容端点 =====
+    openai:
+      base-url: ${QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode}
+      api-key: ${QWEN_API_KEY:sk-placeholder}
+      chat:
+        options:
+          model: ${QWEN_MODEL:qwen3.8-flash}
+          temperature: 0.7
+      embedding:
+        options:
+          model: ${QWEN_EMBEDDING_MODEL:text-embedding-v3}
+          dimensions: 1024
+
+    # ===== Ollama：本地模型 =====
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      chat:
+        options:
+          model: ${OLLAMA_CHAT_MODEL:qwen2.5:7b}
+          temperature: 0.6
+          repeat-penalty: 1.2
+          repeat-last-n: 128
+          num-predict: 800
+      embedding:
+        options:
+          model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text}
+
+    # ===== PGVector 向量存储（RAG）=====
+    vectorstore:
+      pgvector:
+        dimensions: ${VECTOR_DIM:1024}   # text-embedding-v3=1024 / nomic-embed-text=768（需同步修改并重建表）
+        distance-type: COSINE_DISTANCE
+        index-type: HNSW
+        initialize-schema: true
+
+    # ===== MCP Client：高德地图 Stdio 接入 =====
+    mcp:
+      client:
+        # 默认关闭：无高德 Key 时 MCP 连接会 30s 超时导致启动失败。需要地图工具时再设 MCP_ENABLED=true 并配 AMAP_API_KEY。
+        enabled: ${MCP_ENABLED:false}
+        name: ai-travel-planner-mcp-client
+        version: 1.0.0
+        type: SYNC
+        request-timeout: 30s
+        toolcallback:
+          enabled: true             # 将 MCP 工具注册为 Spring AI ToolCallback
+        stdio:
+          connections:
+            amap-maps:
+              # Windows: 通过 cmd /c 调起 npx；Linux/macOS 改为 command: npx, args: [-y, @amap/amap-maps-mcp-server]
+              command: ${MCP_AMAP_COMMAND:cmd}
+              args:
+                - "/c"
+                - "npx"
+                - "-y"
+                - "@amap/amap-maps-mcp-server"
+              env:
+                AMAP_MAPS_API_KEY: ${AMAP_API_KEY:}
+
+travel:
+  ai:
+    primary: ${AI_PRIMARY:qwen}                 # 首选模型：qwen（云端）| ollama（本地）
+    fallback-enabled: ${AI_FALLBACK_ENABLED:true} # 云端异常（断网/欠费/超时）自动切换本地模型
+    cooldown-ms: ${AI_COOLDOWN_MS:60000}        # 云端故障冷却窗口（ms），窗口内直走本地避免重复超时
+  jwt:
+    # HS256 签名密钥；生产必须通过 JWT_SECRET 环境变量替换为随机强密钥（>=32 字节）
+    secret: ${JWT_SECRET:ai-travel-planner-dev-secret-change-me-2026}
+    expiration-ms: ${JWT_EXPIRATION_MS:86400000}   # 默认 24 小时
+  cors:
+    # 允许的跨域来源，逗号分隔；默认 *（开发）。部署时用 CORS_ALLOWED_ORIGINS 收紧为具体域名白名单
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:*}
+  chat:
+    window-size: 20                 # 对话历史滑动窗口大小（保留最近 N 条消息）
+  trip:
+    cache-size: 200                 # 内存行程缓存上限（LRU 淘汰，落库前的应急限容）
+  knowledge:
+    max-file-mb: 20                 # 攻略文档上传大小上限（阶段三治理）
+  agent:
+    max-rounds: 8                   # ReAct Agent 最大执行轮数
+  embedding:
+    provider: ${EMBEDDING_PROVIDER:openai}   # openai | ollama
+  rag:
+    top-k: 4
+    similarity-threshold: 0.66
+    seed-docs: true                 # 启动时导入 classpath:docs/seed 内置攻略
+  amap:
+    key: ${AMAP_API_KEY:}
+    base-url: https://restapi.amap.com
+
+logging:
+  level:
+    org.springframework.ai: INFO
+    com.travel.planner: DEBUG
