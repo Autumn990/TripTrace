@@ -1,0 +1,1383 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>游迹 · AI 旅行规划助手</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<link rel="stylesheet" href="css/tokens.generated.css">
+<link rel="stylesheet" href="css/style.css">
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+</head>
+<body>
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <!-- 品牌图标：纸飞机飞行轨迹融合星芒（游迹 YOUJI · TripTrace） -->
+  <symbol id="i-brand-trace" viewBox="0 0 24 24">
+    <path fill="currentColor" stroke="none" d="M19.8 2.2 20.4 3.9 22.1 4.5 20.4 5.1 19.8 6.8 19.2 5.1 17.5 4.5 19.2 3.9Z"/>
+    <path fill="currentColor" stroke="none" d="M17.5 6.2 4.3 10.3 9.0 12.6 16.3 7.1Z"/>
+    <path fill="currentColor" stroke="none" d="M17.8 6.6 10.1 13.4 14.3 18.1Z"/>
+    <path fill="currentColor" stroke="none" opacity="0.72" d="M9.4 13.2 10.2 17.1 12.0 15.2Z"/>
+    <path fill="currentColor" stroke="none" d="M6.2 13.0 C2.6 15.4 2.4 19.8 6.6 20.5 C9.4 21.0 12.0 19.4 13.5 17.5 C11.4 19.0 8.8 19.4 6.5 18.8 C4.3 18.2 4.3 15.4 6.9 13.5Z"/>
+  </symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2.2 5.2-5.2 2.2 2.2-5.2z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14m6-10v14"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 4l1.7 4.3L18 10l-4.3 1.7L12 16l-1.7-4.3L6 10l4.3-1.7z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-9.3-9A5 5 0 0 1 12 7a5 5 0 0 1 9.3 4c-1.8 4.4-9.3 9-9.3 9z"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 15a3 3 0 0 1-3 3H9l-5 3v-3.5A3 3 0 0 1 3 15V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3z"/></symbol>
+  <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18h5a4 4 0 0 0 0-8h-3a4 4 0 0 1 0-8h5"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v3h16v-3"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m0 0-5-5m5 5-5 5"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5m0 0 5 5m-5-5 5-5"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M3 11.5 21 3l-6.5 18-3-7.5z"/><path d="M21 3 11.5 13.5"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.7 6.3.8-4.6 4.3 1.2 6.2L12 17l-5.6 3 1.2-6.2L3 9.5l6.3-.8z"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4l11-11a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m13.5 6.5 3 3"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="17" cy="6" r="2.5"/><circle cx="17" cy="18" r="2.5"/><path d="m8.3 10.8 6.4-3.6m-6.4 6 6.4 3.6"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="16" rx="2"/><path d="M3.5 10h17M8 3v4m8-4v4"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5V5m0 14v2.5M2.5 12H5m14 0h2.5M5 5l1.7 1.7M17.3 17.3 19 19M19 5l-1.7 1.7M6.7 17.3 5 19"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a6.8 6.8 0 0 0 11 11z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5L19.5 7"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-wallet" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16.5 15h.5"/></symbol>
+  <symbol id="i-bed" viewBox="0 0 24 24"><path d="M3 18v-7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v7M3 14h18M7 9V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2"/></symbol>
+  <symbol id="i-utensils" viewBox="0 0 24 24"><path d="M7 3v7a2.5 2.5 0 0 0 2.5 2.5V21M5 3v4M9 3v4M16 3v18m0-18c2 1 3 3.5 3 6.5S18 14 16 14"/></symbol>
+  <symbol id="i-ticket" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 1 0 0 4v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 1 0 0-4z"/><path d="M10 5v14"/></symbol>
+  <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2.2 5.2-5.2 2.2 2.2-5.2z"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.5 12h17M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3"/></symbol>
+  <symbol id="i-like" viewBox="0 0 24 24"><path d="M7 11v9H4v-9zm3 9h7.5a2 2 0 0 0 2-1.6l1-6A2 2 0 0 0 18.5 10H14V6.5A2.5 2.5 0 0 0 11.5 4L10 9.5z"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 10.6a2.5 2.5 0 0 0 2.8 2.8M9.9 5.2A10.7 10.7 0 0 1 12 5c6.2 0 10 7 10 7a17.6 17.6 0 0 1-3.3 4.3M6.6 6.6A17.2 17.2 0 0 0 2 12s3.8 7 10 7a9.9 9.9 0 0 0 4.3-1"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M6.5 18.5h11a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.6 8.5 4.2 4.2 0 0 0 6.5 18.5z"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m20.5 16-4.5-4.5L9 18.5"/></symbol>
+  <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 4h12v17l-6-4-6 4z"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></symbol>
+</svg>
+
+<div class="app">
+  <!-- ===== 左侧固定导航（统一 6 大入口） ===== -->
+  <aside class="sidebar">
+    <a class="brand" href="#/home">
+      <div class="brand-lockup">
+        <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#i-brand-trace"/></svg></span>
+        <span class="brand-wordmark">
+          <span class="brand-name-row">
+            <span class="brand-name">游迹</span>
+            <svg class="brand-spark" viewBox="0 0 12 12" aria-hidden="true"><path fill="currentColor" d="M6 0 7.4 4.6 12 6 7.4 7.4 6 12 4.6 7.4 0 6 4.6 4.6Z"/></svg>
+          </span>
+          <span class="brand-en">TripTrace</span>
+        </span>
+      </div>
+    </a>
+
+    <nav class="nav" aria-label="主导航">
+      <a class="nav-item" href="#/home" data-route="home" data-user-nav="1"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>首页</span></a>
+      <a class="nav-item" href="#/workspace" data-route="workspace" data-user-nav="1"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span class="nav-label-full">AI 智能规划</span><span class="nav-label-short">智能规划</span></a>
+      <a class="nav-item" href="#/community" data-route="community" data-user-nav="1"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>旅行社区</span></a>
+      <a class="nav-item" href="#/trips" data-route="trips" data-user-nav="1"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg><span>我的行程</span></a>
+      <a class="nav-item" href="#/favorites" data-route="favorites" data-user-nav="1"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span>收藏地点</span></a>
+      <a class="nav-item" href="#/settings" data-route="settings" data-user-nav="1"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>个人主页</span></a>
+
+      <a class="nav-item" href="#/admin/overview" data-route="admin" data-admin-tab="overview" data-admin-nav="1" hidden><svg class="icon" aria-hidden="true"><use href="#i-compass"/></svg><span>运营总览</span></a>
+      <a class="nav-item" href="#/admin/destinations" data-route="admin" data-admin-tab="destinations" data-admin-nav="1" hidden><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg><span>热门目的地</span></a>
+      <a class="nav-item" href="#/admin/knowledge" data-route="admin" data-admin-tab="knowledge" data-admin-nav="1" hidden><svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg><span>攻略知识库</span></a>
+      <a class="nav-item" href="#/admin/community" data-route="admin" data-admin-tab="community" data-admin-nav="1" hidden><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span>AI 社区治理</span></a>
+      <a class="nav-item" href="#/admin/users" data-route="admin" data-admin-tab="users" data-admin-nav="1" hidden><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>用户台账</span></a>
+    </nav>
+
+    <div class="sidebar-foot-wrap">
+      <div id="accountMenu" class="account-popover" role="menu" aria-label="账号操作菜单" hidden>
+        <button id="btnAccMenuSec" class="account-menu-item" type="button" role="menuitem">
+          <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>修改密保</span>
+        </button>
+        <button id="btnAccMenuPwd" class="account-menu-item" type="button" role="menuitem">
+          <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg><span>修改密码</span>
+        </button>
+        <button id="btnAccMenuSys" class="account-menu-item" type="button" role="menuitem">
+          <svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg><span>系统设置</span>
+        </button>
+        <button id="btnAccMenuAdmin" class="account-menu-item" type="button" role="menuitem" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-compass"/></svg><span>热门城市管理</span>
+        </button>
+        <div class="account-menu-divider" role="separator"></div>
+        <button id="btnAccMenuLogout" class="account-menu-item danger" type="button" role="menuitem">
+          <svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg><span>退出登录</span>
+        </button>
+      </div>
+      <div class="sidebar-foot">
+        <button id="userChip" class="user-chip" type="button" aria-haspopup="menu" aria-expanded="false" title="点击打开账号菜单或登录">
+          <span class="avatar"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg></span>
+          <span id="userChipName" class="user-name">未登录</span>
+        </button>
+        <button id="btnTheme" class="icon-btn theme-btn" type="button" title="切换浅色 / 深色模式" aria-label="切换浅色或深色模式">
+          <svg class="icon" id="themeIcon" aria-hidden="true"><use href="#i-moon"/></svg>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ===== 右侧主内容区 ===== -->
+  <main class="main" id="main">
+    <div class="page-wrap">
+
+      <!-- ===== 视图 1：首页 (首页.png) ===== -->
+      <section class="view" data-view="home">
+        <div class="hero-stage">
+          <div class="banner">
+            <div class="banner-inner">
+              <h1 class="banner-title">你好！</h1>
+              <p class="banner-sub">告诉我你的旅行需求，<br>我来为你规划完美行程 ～</p>
+              <div class="banner-actions">
+                <button id="btnHomePlan" class="btn primary dest-hero-cta" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg> 用 AI 定制专属行程 <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="home-hot-keywords" id="homeHotKeywords">
+            <span>热门：</span>
+            <button class="home-kw-link" type="button" data-kw="去杭州西湖玩 3 天，轻松慢游，喜欢湖景和杭帮菜">杭州西湖</button>
+            <span>·</span>
+            <button class="home-kw-link" type="button" data-kw="去成都玩 4 天，想看大熊猫基地、逛老茶馆吃川菜">成都熊猫基地</button>
+            <span>·</span>
+            <button class="home-kw-link" type="button" data-kw="去西安玩 3 天，深度历史人文之旅，兵马俑和大唐不夜城">西安古城</button>
+            <span>·</span>
+            <button class="home-kw-link" type="button" data-kw="去日本大阪和京都玩 5 天，预算 8000 元，喜欢美食、古刹和购物">大阪京都（国际）</button>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-head">
+            <h2 class="section-title">热门推荐</h2>
+            <a class="link" href="#/community">查看更多 ›</a>
+          </div>
+          <div class="filter-pills-row" id="homeDestTabs" role="tablist" aria-label="热门分类">
+            <button class="pill-tab soft active" type="button" role="tab" aria-selected="true" data-home-cat="all">全部推荐</button>
+            <button class="pill-tab soft" type="button" role="tab" aria-selected="false" data-home-cat="region:国内">国内城市</button>
+            <button class="pill-tab soft" type="button" role="tab" aria-selected="false" data-home-cat="region:国际">国际城市</button>
+            <button class="pill-tab soft" type="button" role="tab" aria-selected="false" data-home-cat="自然风光">自然风光</button>
+            <button class="pill-tab soft" type="button" role="tab" aria-selected="false" data-home-cat="历史人文">历史人文</button>
+            <button class="pill-tab soft" type="button" role="tab" aria-selected="false" data-home-cat="美食休闲">美食休闲</button>
+          </div>
+          <div class="dest-grid-3" id="hotRow"></div>
+        </div>
+
+        <div class="section" id="homeTripsSection" hidden>
+          <div class="section-head">
+            <h2 class="section-title">最近的行程</h2>
+            <a class="link" href="#/trips">查看全部 ›</a>
+          </div>
+          <div id="homeTrips" class="trip-grid-3"></div>
+        </div>
+      </section>
+
+      <!-- ===== 视图 1.5：城市目的地详情 (#/destinations/:cityCode) ===== -->
+      <section class="view" data-view="destinations">
+        <div class="dest-top-bar">
+          <button id="btnDestBack" class="btn ghost small" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-back"/></svg> 返回首页
+          </button>
+        </div>
+        <div id="destDetailHost"></div>
+      </section>
+
+      <!-- ===== 视图 2：AI 智能规划 · 双栏工作台 (AI智能规划.png) ===== -->
+      <section class="view" data-view="workspace">
+        <header class="ws-head">
+          <div>
+            <h1 class="view-title">AI 智能规划</h1>
+            <p class="ws-title-sub">输入旅行需求，AI 实时生成与微调行程方案</p>
+          </div>
+          <div class="head-actions">
+            <div class="ws-trip-picker" id="wsTripPicker">
+              <button id="btnWsTripPicker" class="btn small ws-trip-picker-btn" type="button" aria-haspopup="listbox" aria-expanded="false">
+                <svg class="icon" aria-hidden="true"><use href="#i-route"/></svg>
+                <span id="wsTripPickerLabel" class="ws-trip-picker-label">载入已有行程</span>
+                <svg class="icon ws-trip-picker-caret" aria-hidden="true" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <div id="wsTripMenu" class="ws-trip-menu" role="listbox" aria-label="选择已有行程" hidden></div>
+            </div>
+            <button id="btnWsNew" class="btn small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> 新建规划</button>
+            <button id="btnWsShare" class="btn small" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg> 分享方案</button>
+          </div>
+        </header>
+
+        <div id="wsAuthGate" class="empty-state card" hidden>
+          <div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></div>
+          <p class="empty-title">登录后开启 AI 智能规划</p>
+          <p class="hint">未登录时仅可浏览「旅行社区」等公开信息；登录后可使用智能对话规划、路线生成与云端保存功能。</p>
+          <button id="btnWsLoginGate" class="btn primary" type="button">登录 / 注册</button>
+        </div>
+
+        <div class="ws-grid" id="wsGrid">
+          <!-- 左栏：轻量偏好条 + 对话流 + 快捷微调 + 输入栏 -->
+          <div class="ws-card">
+            <div class="ws-pref-bar">
+              <div class="ws-pref-summary num" id="wsPrefSummary"></div>
+              <button id="btnTogglePref" class="btn small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg> 基础偏好</button>
+            </div>
+
+            <div id="wsMessages" class="ws-messages" role="log" aria-live="polite" aria-label="AI 规划对话"></div>
+
+            <div class="ws-composer-wrap">
+              <div class="ws-quick-chips" id="wsQuickChips">
+                <button class="ws-quick-chip" type="button" data-ws-q="把整体节奏放轻松一点，减少每天赶路">节奏放轻松</button>
+                <button class="ws-quick-chip" type="button" data-ws-q="增加几家当地人常去的特色美食餐厅">增加特色美食</button>
+                <button class="ws-quick-chip" type="button" data-ws-q="补充各景点之间更顺路的公共交通指南">推荐交通指南</button>
+                <button class="ws-quick-chip" type="button" data-ws-q="如果遇到下雨天，帮我准备一套室内备选路线">雨天备选路线</button>
+              </div>
+              <form id="wsForm" class="ws-composer">
+                <textarea id="wsInput" rows="2" placeholder="告诉 AI 你的旅行需求或具体修改想法，如：把第二天下午节奏放慢一点，想加个法喜寺…" aria-label="输入旅行需求或修改想法"></textarea>
+                <button id="btnWsSend" class="btn primary square" type="submit" aria-label="发送">
+                  <svg class="icon" aria-hidden="true"><use href="#i-send"/></svg>
+                </button>
+                <button id="btnWsStop" class="btn ws-stop-btn" type="button" hidden aria-label="暂停生成" title="暂停生成（可修改刚才的输入）">
+                  <svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg>
+                  <span>暂停</span>
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <!-- 右栏：实时行程与路线地图预览 -->
+          <div class="ws-card" id="wsPreviewCard">
+            <div class="ws-preview-head">
+              <div>
+                <div class="ws-preview-title" id="wsPreviewTitle">专属行程实时预览</div>
+                <div class="ws-status-line" id="wsStatusLine">
+                  <span class="ws-status-dot"></span>
+                  <span id="wsStatusText">等待输入需求后自动生成</span>
+                </div>
+              </div>
+              <div class="ws-day-pills" id="wsDayPills" role="tablist" aria-label="按天切换预览"></div>
+            </div>
+
+            <div id="wsPreviewEmpty" class="ws-empty-preview">
+              <div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg></div>
+              <p class="empty-title" style="color:var(--color-text)">右侧将实时同步你的专属行程与路线图</p>
+              <p class="hint" style="max-width:300px">在左侧用自然语言描述目的地与偏好，生成后可继续多轮微调，满意再点击「保存至我的行程」。</p>
+            </div>
+
+            <div id="wsPreviewScroll" class="ws-preview-scroll" hidden>
+              <div class="ws-map-wrap">
+                <div id="wsMapCanvas" class="ws-map-canvas" aria-label="实时路线地图"></div>
+              </div>
+              <div id="wsWarningsHost"></div>
+              <div id="wsTimelineHost" class="ws-timeline"></div>
+            </div>
+
+            <div id="wsPreviewFoot" class="ws-preview-foot" hidden>
+              <div class="ws-foot-meta num" id="wsFootMeta"></div>
+              <button id="btnWsSaveBottom" class="btn primary small" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#i-save"/></svg> 保存至我的行程 →
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 视图 3：旅行社区 (旅游社区.png) ===== -->
+      <section class="view" data-view="community">
+        <header class="view-head">
+          <h1 class="view-title">旅行社区</h1>
+          <div class="head-actions">
+            <form id="commSearchForm" class="comm-search-box" role="search" style="min-width:240px">
+              <svg class="icon comm-search-icon" aria-hidden="true"><use href="#i-search"/></svg>
+              <input id="commSearchInput" class="comm-search-input" type="search" placeholder="搜索目的地或攻略…">
+            </form>
+            <button id="btnCommNewPost" class="btn primary small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> 发布规划贴</button>
+          </div>
+        </header>
+
+        <div class="filter-pills-row" id="commDestChips" role="tablist" aria-label="目的地筛选">
+          <button class="pill-tab active" type="button" role="tab" aria-selected="true" data-comm-dest="">全部推荐</button>
+          <button class="pill-tab" type="button" role="tab" aria-selected="false" data-comm-dest="杭州">杭州</button>
+          <button class="pill-tab" type="button" role="tab" aria-selected="false" data-comm-dest="成都">成都</button>
+          <button class="pill-tab" type="button" role="tab" aria-selected="false" data-comm-dest="西安">西安</button>
+          <button class="pill-tab" type="button" role="tab" aria-selected="false" data-comm-dest="厦门">厦门</button>
+          <button class="pill-tab" type="button" role="tab" aria-selected="false" data-comm-dest="北京">北京</button>
+          <button class="pill-tab" type="button" role="tab" aria-selected="false" data-comm-dest="重庆">重庆</button>
+        </div>
+
+        <div id="commState"></div>
+        <div id="commGrid" class="post-grid-3"></div>
+        <div id="commPager" class="pager" hidden></div>
+      </section>
+
+      <!-- ===== 视图 3.5：旅行社区 · 攻略帖子详情页 (#/community/:postId) ===== -->
+      <section class="view" data-view="post-detail">
+        <div id="postPageHost"></div>
+      </section>
+
+      <!-- ===== 视图 4：我的行程 (我的行程.png) ===== -->
+      <section class="view" data-view="trips">
+        <header class="view-head">
+          <h1 class="view-title">我的行程</h1>
+        </header>
+
+        <div class="trips-toolbar" id="tripsToolbar">
+          <div class="detail-route-tabs" id="tripsStatusTabs" role="tablist" aria-label="行程状态筛选" style="border:none;margin:0">
+            <button class="detail-route-tab active num" type="button" role="tab" aria-selected="true" data-trip-filter="all">全部 (<span id="tripCntAll">0</span>)</button>
+            <button class="detail-route-tab num" type="button" role="tab" aria-selected="false" data-trip-filter="ongoing">进行中 (<span id="tripCntOngoing">0</span>)</button>
+            <button class="detail-route-tab num" type="button" role="tab" aria-selected="false" data-trip-filter="completed">已完成 (<span id="tripCntDone">0</span>)</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:var(--space-3);flex-wrap:wrap">
+            <div class="trips-search">
+              <input id="tripsSearchInput" class="input slim" type="search" placeholder="搜索行程名称或目的地…" aria-label="搜索行程">
+            </div>
+            <button id="btnTripsNew" class="btn primary small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> 新建行程</button>
+          </div>
+        </div>
+
+        <div id="tripsState"></div>
+        <div id="tripsGrid" class="trip-grid-3"></div>
+        <div id="tripsPager" class="pager" hidden></div>
+      </section>
+
+      <!-- ===== 视图 5：行程方案详情 & 预算明细 ===== -->
+      <section class="view" data-view="plan">
+        <header class="view-head plan-top-head" id="planHead">
+          <div class="plan-crumb-block">
+            <a class="icon-btn" href="#/trips" title="返回我的行程" aria-label="返回我的行程"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></a>
+            <div>
+              <h1 class="view-title plan-crumb-title"><span class="plan-crumb-parent">我的行程 /</span> <span id="planHeadTitle">行程方案</span></h1>
+              <p class="plan-crumb-sub" id="planHeadSub">行程安排、路线导航与预算消费明细管理</p>
+            </div>
+          </div>
+          <div class="head-actions plan-head-controls">
+            <div class="plan-mode-tabs" id="planModeTabs" role="tablist" aria-label="行程详情视图">
+              <button class="plan-mode-tab active" type="button" role="tab" aria-selected="true" data-plan-mode="timeline">行程时间轴</button>
+              <button class="plan-mode-tab" type="button" role="tab" aria-selected="false" data-plan-mode="map">路线地图</button>
+              <button class="plan-mode-tab" type="button" role="tab" aria-selected="false" data-plan-mode="budget">预算明细</button>
+            </div>
+            <button id="btnPlanAddExpense" class="btn small primary" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> 记一笔</button>
+            <button id="btnFavTrip" class="btn small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg> 收藏</button>
+            <button id="btnEditTrip" class="btn small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg> 编辑日程</button>
+            <div class="plan-more-wrap">
+              <button id="btnPlanMore" class="btn small" type="button" aria-haspopup="menu" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> 分享导出</button>
+              <div id="planMoreMenu" class="plan-more-menu" role="menu" hidden>
+                <button id="btnShareModalOpen" class="trip-more-item" type="button" role="menuitem"><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg> 分享与导出方案</button>
+                <button id="btnExport" class="trip-more-item" type="button" role="menuitem"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> 下载 PDF 行程单</button>
+                <button id="btnIcs" class="trip-more-item" type="button" role="menuitem"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg> 导出日历 (.ics)</button>
+                <button id="btnPublishTrip" class="trip-more-item" type="button" role="menuitem"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg> 发布到旅行社区</button>
+              </div>
+            </div>
+            <button id="btnAdjust" class="btn small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg> 对话微调</button>
+          </div>
+        </header>
+
+        <div id="planEditBar" class="edit-bar" hidden>
+          <span>编辑模式：可增删改每日节点或调整先后顺序，保存后自动重算预算并记录新版本。</span>
+          <div class="edit-bar-actions">
+            <input id="editSaveNote" class="input slim" placeholder="修改备注（选填）" maxlength="200">
+            <button id="btnCancelEditTrip" class="btn small" type="button">取消</button>
+            <button id="btnSaveEditTrip" class="btn small primary" type="button">保存更改</button>
+          </div>
+        </div>
+        <div id="planShareBox" class="share-box" hidden></div>
+
+        <div id="planEmpty" class="empty-state card">
+          <div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg></div>
+          <p class="empty-title">还没有选中的行程方案</p>
+          <p class="hint">前往「AI 智能规划」生成你的专属行程，或在「我的行程」中选择已保存方案。</p>
+          <a class="btn primary" href="#/workspace">去智能规划</a>
+        </div>
+
+        <div id="planLayout" class="plan-layout" hidden>
+          <div class="plan-main">
+            <div class="card trip-hero-card" id="tripHero"></div>
+            <div id="budgetCard"></div>
+            <div class="card itinerary-card">
+              <div class="subtabs" role="tablist" aria-label="行程内容">
+                <button class="subtab active" type="button" role="tab" aria-selected="true" data-subtab="timeline">行程安排</button>
+                <button class="subtab" type="button" role="tab" aria-selected="false" data-subtab="cost">提醒与贴士</button>
+              </div>
+              <div class="sub-panel active" id="sub-panel-timeline" role="tabpanel"></div>
+              <div class="sub-panel" id="sub-panel-cost" role="tabpanel"></div>
+            </div>
+            <div class="card" id="planVersionsCard" hidden>
+              <h2 class="card-title">历史版本与回滚</h2>
+              <div id="planVersionsBody" class="versions-body"></div>
+            </div>
+          </div>
+
+          <aside class="plan-side">
+            <div class="card map-card" id="mapCard" hidden>
+              <div class="card-head-row">
+                <h2 class="card-title">路线图</h2>
+                <span class="dest-pill" id="mapCityPill"></span>
+              </div>
+              <div id="mapBody" class="map-body"></div>
+            </div>
+            <div class="card" id="weatherCard" hidden>
+              <h2 class="card-title"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg>目的地天气</h2>
+              <div id="weatherBody" class="weather-body"></div>
+            </div>
+          </aside>
+        </div>
+
+        <div id="planRouteFocus" class="plan-route-focus" hidden>
+          <div class="card">
+            <div class="card-head-row">
+              <h2 class="card-title">交互式路线地图</h2>
+              <span class="dest-pill" id="mapFocusCityPill"></span>
+            </div>
+            <div id="mapFocusCanvasHost"></div>
+          </div>
+          <div class="card" id="mapFocusListCard">
+            <h2 class="card-title">每日景点停靠与高德导航</h2>
+            <div id="mapFocusStopsHost"></div>
+          </div>
+        </div>
+
+        <div id="planBudgetHost" class="plan-budget-host" hidden></div>
+      </section>
+
+      <!-- ===== 视图 6：收藏地点 (收藏地点.png) ===== -->
+      <section class="view" data-view="favorites">
+        <header class="view-head">
+          <h1 class="view-title">收藏地点</h1>
+          <div class="head-actions">
+            <button id="btnFavAdd" class="btn primary small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> 手动收藏</button>
+          </div>
+        </header>
+
+        <div class="fav-sync-bar" id="favDesc">
+          <svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg>
+          <span id="favDescText">登录后收藏自动同步到云端账号，切换设备不丢失。</span>
+        </div>
+
+        <div class="trips-toolbar" id="favToolbar">
+          <div class="filter-pills-row" id="favCatTabs" role="tablist" aria-label="地点分类" style="margin:0"></div>
+          <div class="trips-search">
+            <input id="favSearchInput" class="input slim" type="search" placeholder="搜索已收藏的地点…" aria-label="搜索已收藏的地点">
+          </div>
+        </div>
+
+        <div id="favState"></div>
+        <div id="favGrid" class="fav-grid-3"></div>
+      </section>
+
+      <!-- ===== 视图 7：个人主页 (个人主页优化版原型图) ===== -->
+      <section class="view" data-view="settings">
+        <header class="view-head">
+          <h1 class="view-title">个人主页</h1>
+        </header>
+
+        <div class="card profile-card">
+          <div id="settingsAuth"></div>
+        </div>
+
+        <section id="profileTabsSection" class="profile-tabs-section">
+          <div class="profile-tabs-bar">
+            <div class="detail-route-tabs profile-main-tabs" id="profileMainTabs" role="tablist" aria-label="个人主页内容">
+              <button class="detail-route-tab active" type="button" role="tab" aria-selected="true" data-profile-tab="posts">发布的帖子</button>
+              <button class="detail-route-tab" type="button" role="tab" aria-selected="false" data-profile-tab="trips">我的行程</button>
+              <button class="detail-route-tab" type="button" role="tab" aria-selected="false" data-profile-tab="favorites">收藏地点</button>
+            </div>
+            <button id="btnMyNewPost" class="btn primary small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> 发布帖子 / 规划</button>
+          </div>
+
+          <div id="profileTabPosts" class="profile-tab-panel">
+            <div class="filter-pills-row" id="myPostsTabs" role="tablist" aria-label="我的帖子筛选">
+              <button class="pill-tab soft active" type="button" role="tab" aria-selected="true" data-post-filter="all">全部</button>
+              <button class="pill-tab soft" type="button" role="tab" aria-selected="false" data-post-filter="with_trip">含旅行规划</button>
+              <button class="pill-tab soft" type="button" role="tab" aria-selected="false" data-post-filter="private">仅自己可见</button>
+            </div>
+            <div id="myPostsState"></div>
+            <div id="myPostsGrid" class="post-grid-3"></div>
+          </div>
+
+          <div id="profileTabTrips" class="profile-tab-panel" hidden>
+            <div id="myProfileTripsState"></div>
+            <div id="myProfileTripsGrid" class="trip-grid-3"></div>
+          </div>
+
+          <div id="profileTabFavs" class="profile-tab-panel" hidden>
+            <div id="myProfileFavsState"></div>
+            <div id="myProfileFavsGrid" class="fav-grid-3"></div>
+          </div>
+        </section>
+      </section>
+
+    </div>
+    <!-- ===== 管理员后台视图（仅 ADMIN 角色可见） ===== -->
+    <section class="view" data-view="admin" id="viewAdmin">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title" id="adminPageTitle">运营总览</h1>
+          <p class="page-sub" id="adminPageSub">游迹（TripTrace）系统管理后台</p>
+        </div>
+        <div class="head-actions" id="adminHeadActions"></div>
+      </div>
+      <div id="adminHost" class="admin-host"></div>
+    </section>
+  </main>
+</div>
+
+<!-- ===== 弹窗 1：发布 / 编辑帖子与旅行规划 (旅游社区-发布帖子.png) ===== -->
+<dialog id="postDialog" class="auth-dialog post-dialog">
+  <form id="postForm" novalidate>
+    <div class="dialog-head">
+      <div class="dialog-head-text">
+        <h2 class="dialog-title" id="postDialogTitle">发布旅行规划贴</h2>
+        <p class="dialog-sub">分享你的真实游玩体验、交通贴士与行程心得</p>
+      </div>
+      <button id="btnPostCloseX" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="field"><label for="postTitle">帖子标题</label><input id="postTitle" class="input" maxlength="160" placeholder="例如：杭州西湖 3 日慢游实测攻略与避坑指南"></div>
+    <div class="form-2col">
+      <div class="field"><label for="postDest">目的地城市</label><input id="postDest" class="input" maxlength="128" placeholder="如：杭州"></div>
+      <div class="field"><label for="postVisibility">可见范围</label>
+        <select id="postVisibility" class="input">
+          <option value="PUBLIC">公开发布（社区与个人主页可见）</option>
+          <option value="PRIVATE">仅自己可见（私密旅行笔记）</option>
+        </select>
+      </div>
+    </div>
+    <input id="postTripId" type="hidden" value="">
+    <div class="field">
+      <label for="postContent">游记正文 / 路线心得</label>
+      <div class="editor-toolbar" aria-label="文本快捷排版">
+        <button class="editor-tool-btn" type="button" data-fmt="bold"><strong>加粗 B</strong></button>
+        <button class="editor-tool-btn" type="button" data-fmt="list">列表 •</button>
+        <button class="editor-tool-btn" type="button" data-fmt="spot">插入地点</button>
+      </div>
+      <textarea id="postContent" class="input editor-textarea-attached" rows="5" maxlength="5000" placeholder="分享你的真实游玩体验、交通贴士、餐饮推荐或日程调整心得…"></textarea>
+    </div>
+    <div class="field">
+      <label for="postImageInput">上传图片 <span class="label-opt">（支持多张，点击图片可设为封面）</span></label>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <input id="postImageInput" type="file" accept="image/*" multiple hidden>
+        <button id="btnPostUploadImg" class="btn small" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> 上传图片
+        </button>
+        <div id="postImagePreviewWrap" hidden style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"></div>
+      </div>
+    </div>
+    <p id="postHint" class="hint" role="status" aria-live="polite"></p>
+    <div class="auth-actions">
+      <span class="dialog-foot-left num"><span id="postCharCount">0</span> / 5000 字</span>
+      <button id="btnPostCancel" class="btn" type="button">取消</button>
+      <button id="btnPostSave" class="btn primary" type="submit">发布帖子</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ===== 弹窗 2：手动收藏地点 (收藏地点-手动收藏地点弹窗.png) ===== -->
+<dialog id="favDialog" class="auth-dialog">
+  <form id="favForm" novalidate>
+    <div class="dialog-head">
+      <div class="dialog-head-text">
+        <h2 class="dialog-title">手动收藏地点</h2>
+        <p class="dialog-sub">添加你想去的景点、餐厅或特色地标到收藏夹</p>
+      </div>
+      <button id="btnFavCloseX" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="field"><label for="favName">地点名称</label><input id="favName" class="input" placeholder="如：灵隐寺"></div>
+    <div class="field"><label for="favLoc">地理位置</label><input id="favLoc" class="input" placeholder="如：杭州市 · 西湖区法云弄1号"></div>
+    <div class="form-2col">
+      <div class="field"><label for="favCategory">地点分类</label>
+        <select id="favCategory" class="input">
+          <option value="人文古迹">人文古迹</option>
+          <option value="自然风光">自然风光</option>
+          <option value="特色美食">特色美食</option>
+          <option value="休闲娱乐">休闲娱乐</option>
+        </select>
+      </div>
+      <div class="field"><label for="favRating">推荐度 / 评分（选填）</label>
+        <select id="favRating" class="input num">
+          <option value="">不评分</option>
+          <option value="5.0">5.0 分</option>
+          <option value="4.8" selected>4.8 分</option>
+          <option value="4.5">4.5 分</option>
+          <option value="4.0">4.0 分</option>
+        </select>
+      </div>
+    </div>
+    <div class="field">
+      <label>标签（可选，支持多选）</label>
+      <div class="tag-picker" id="favTagPicker">
+        <button class="tag-pick-chip" type="button" aria-pressed="false" data-tag="自然风光">自然风光</button>
+        <button class="tag-pick-chip" type="button" aria-pressed="false" data-tag="历史古迹">历史古迹</button>
+        <button class="tag-pick-chip" type="button" aria-pressed="false" data-tag="地道美食">地道美食</button>
+        <button class="tag-pick-chip" type="button" aria-pressed="false" data-tag="亲子友好">亲子友好</button>
+        <button class="tag-pick-chip" type="button" aria-pressed="false" data-tag="夜景打卡">夜景打卡</button>
+      </div>
+    </div>
+    <div class="field"><label for="favNote">介绍 / 备注（选填）</label><textarea id="favNote" class="input" rows="3" placeholder="简单记一笔：门票、开放提醒或推荐理由…"></textarea></div>
+    <div class="field">
+      <label for="favImageInput">地点图片 <span class="label-opt">（可选，支持 JPG / PNG）</span></label>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <input id="favImageInput" type="file" accept="image/*" hidden>
+        <button id="btnFavUploadImg" class="btn small" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> 上传图片
+        </button>
+        <div id="favImagePreviewWrap" hidden style="display:inline-flex;align-items:center;gap:8px">
+          <img id="favImagePreview" src="" alt="地点图片预览" style="width:48px;height:36px;object-fit:cover;border-radius:var(--radius-sm);border:1px solid var(--color-border)">
+          <button id="btnFavRemoveImg" class="btn small" type="button">移除</button>
+        </div>
+      </div>
+    </div>
+    <div class="auth-actions">
+      <button id="btnFavCancel" class="btn" type="button">取消</button>
+      <button id="btnFavSave" class="btn primary" type="submit">保存地点</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ===== 弹窗 3：编辑个人资料 (编辑个人资料弹窗.png) ===== -->
+<dialog id="profileDialog" class="auth-dialog profile-dialog">
+  <form id="profileForm" novalidate>
+    <div class="dialog-head">
+      <div class="dialog-head-text">
+        <h2 class="dialog-title">编辑个人资料</h2>
+        <p class="dialog-sub">完善头像、昵称、个人签名与简介，让其他旅友更了解你</p>
+      </div>
+      <button id="btnProfCloseX" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+
+    <div class="prof-avatar-editor">
+      <div id="profAvatarPreview" class="prof-avatar-preview"></div>
+      <div class="prof-avatar-controls">
+        <div class="prof-avatar-btns">
+          <input id="profAvatarFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+          <button id="btnProfPickAvatar" class="btn small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg> 上传头像</button>
+          <button id="btnProfResetAvatar" class="btn small ghost" type="button">使用字母头像</button>
+        </div>
+        <p class="hint">支持 PNG / JPG / WEBP，系统将自动居中裁剪</p>
+        <div class="prof-preset-row" id="profPresetRow" role="group" aria-label="预设头像">
+          <button class="prof-preset-btn" type="button" data-avatar="img/dest-hangzhou.jpg" title="杭州风景头像"><img src="img/dest-hangzhou.jpg" alt="杭州"></button>
+          <button class="prof-preset-btn" type="button" data-avatar="img/dest-beijing.jpg" title="北京风景头像"><img src="img/dest-beijing.jpg" alt="北京"></button>
+          <button class="prof-preset-btn" type="button" data-avatar="img/dest-chengdu.jpg" title="成都风景头像"><img src="img/dest-chengdu.jpg" alt="成都"></button>
+          <button class="prof-preset-btn" type="button" data-avatar="img/dest-xian.jpg" title="西安风景头像"><img src="img/dest-xian.jpg" alt="西安"></button>
+          <button class="prof-preset-btn" type="button" data-avatar="img/dest-xiamen.jpg" title="厦门风景头像"><img src="img/dest-xiamen.jpg" alt="厦门"></button>
+          <button class="prof-preset-btn" type="button" data-avatar="img/dest-chongqing.jpg" title="重庆风景头像"><img src="img/dest-chongqing.jpg" alt="重庆"></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="field"><label for="profNickname">昵称</label><input id="profNickname" class="input" maxlength="64" placeholder="选填，留空则显示用户名"></div>
+    <div class="field"><label for="profSignature">个人签名</label><input id="profSignature" class="input" maxlength="160" placeholder="写一句简短的旅行签名，如：心有山海，随走随拍"></div>
+    <div class="field"><label for="profBio">个人简介</label><textarea id="profBio" class="input" rows="3" maxlength="1000" placeholder="介绍一下你的旅行偏好、去过的城市或旅行故事…"></textarea></div>
+
+    <p id="profHint" class="hint" role="status" aria-live="polite"></p>
+    <div class="auth-actions">
+      <button id="btnProfCancel" class="btn" type="button">取消</button>
+      <button id="btnProfSave" class="btn primary" type="submit">保存资料</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ===== 配套弹窗：基础行程偏好（AI 智能规划工作台） ===== -->
+<dialog id="wsPrefDialog" class="auth-dialog ws-pref-dialog">
+  <form id="wsPrefForm" novalidate>
+    <div class="dialog-head">
+      <div class="dialog-head-text">
+        <h2 class="dialog-title">基础行程偏好</h2>
+        <p class="dialog-sub">调整基础条件后，AI 将自动同步更新规划方案</p>
+      </div>
+      <button id="btnWpCloseX" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+
+    <div class="form-2col">
+      <div class="field">
+        <label for="wpOrigin">出发地</label>
+        <div class="input-wrap input-clear-wrap">
+          <span class="input-lead-icon" aria-hidden="true"><svg class="icon"><use href="#i-pin"/></svg></span>
+          <input id="wpOrigin" class="input has-lead" placeholder="例如：武汉、上海">
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="wpDest">目的地</label>
+        <div class="input-wrap input-clear-wrap">
+          <span class="input-lead-icon" aria-hidden="true"><svg class="icon"><use href="#i-pin"/></svg></span>
+          <input id="wpDest" class="input has-lead" placeholder="例如：庐山、杭州">
+          <button id="btnWpClearDest" class="input-clear-btn" type="button" aria-label="清空目的地"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="field">
+      <label id="wpDateLabel" for="wpStartTrigger">出行日期</label>
+      <div class="date-range-anchor" id="wpDateAnchor">
+        <div class="date-range-row">
+          <input id="wpStartDate" type="hidden" value="">
+          <input id="wpEndDate" type="hidden" value="">
+          <button id="wpStartTrigger" class="date-trigger num" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="wpDatePopover">
+            <svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg>
+            <span id="wpStartText" class="date-trigger-text is-placeholder">年 / 月 / 日</span>
+          </button>
+          <span class="date-sep" aria-hidden="true">至</span>
+          <button id="wpEndTrigger" class="date-trigger num" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="wpDatePopover">
+            <svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg>
+            <span id="wpEndText" class="date-trigger-text is-placeholder">年 / 月 / 日</span>
+          </button>
+          <label class="days-pill num" for="wpDays">共<input id="wpDays" class="days-input num" type="number" min="1" max="15" value="3">天</label>
+        </div>
+
+        <div id="wpDatePopover" class="drp-popover" role="dialog" aria-label="选择出行日期" hidden>
+          <span id="wpDateCaret" class="drp-caret" aria-hidden="true"></span>
+          <div class="drp-months" id="wpDrpMonths"></div>
+          <div class="drp-footer">
+            <span id="wpDrpSummary" class="drp-summary num">请选择出发与返程日期</span>
+            <div class="drp-actions">
+              <button id="btnWpDrpClear" class="btn small drp-clear-btn" type="button">清空</button>
+              <button id="btnWpDrpConfirm" class="btn small primary" type="button">确定</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="form-2col">
+      <div class="field">
+        <label for="wpTravelers">出行人数</label>
+        <div class="pref-stepper">
+          <button id="btnWpTravMinus" class="pref-step-btn" type="button" aria-label="减少人数"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
+          <input id="wpTravelers" class="pref-step-input num" value="2人" placeholder="2人">
+          <button id="btnWpTravPlus" class="pref-step-btn" type="button" aria-label="增加人数"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="wpBudget">人均预算</label>
+        <div class="input-wrap">
+          <span class="input-lead-icon num" aria-hidden="true">¥</span>
+          <input id="wpBudget" class="input has-lead num" type="number" min="100" step="100" value="2500">
+        </div>
+      </div>
+    </div>
+
+    <div class="field">
+      <label>行程节奏</label>
+      <div class="pref-pace-row" id="wpPaceGroup" role="radiogroup" aria-label="行程节奏">
+        <button class="pref-pace-chip" type="button" role="radio" aria-checked="true" data-pace="轻松慢游">轻松慢游</button>
+        <button class="pref-pace-chip" type="button" role="radio" aria-checked="false" data-pace="标准舒适">标准舒适</button>
+        <button class="pref-pace-chip" type="button" role="radio" aria-checked="false" data-pace="紧凑打卡">紧凑打卡</button>
+        <button class="pref-pace-chip" type="button" role="radio" aria-checked="false" data-pace="穷游省钱">穷游省钱</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label>旅行偏好（多选）</label>
+      <div class="pref-interest-row" id="wpInterestGroup">
+        <button class="pref-interest-chip" type="button" aria-pressed="false" data-interest="自然风光"><svg class="icon check-ic" aria-hidden="true"><use href="#i-check"/></svg>自然风光</button>
+        <button class="pref-interest-chip" type="button" aria-pressed="false" data-interest="地道美食"><svg class="icon check-ic" aria-hidden="true"><use href="#i-check"/></svg>地道美食</button>
+        <button class="pref-interest-chip" type="button" aria-pressed="false" data-interest="历史人文"><svg class="icon check-ic" aria-hidden="true"><use href="#i-check"/></svg>历史人文</button>
+        <button class="pref-interest-chip" type="button" aria-pressed="false" data-interest="亲子游乐"><svg class="icon check-ic" aria-hidden="true"><use href="#i-check"/></svg>亲子游乐</button>
+        <button class="pref-interest-chip" type="button" aria-pressed="false" data-interest="拍照打卡"><svg class="icon check-ic" aria-hidden="true"><use href="#i-check"/></svg>拍照打卡</button>
+        <button class="pref-interest-chip" type="button" aria-pressed="false" data-interest="购物休闲"><svg class="icon check-ic" aria-hidden="true"><use href="#i-check"/></svg>购物休闲</button>
+        <button class="pref-interest-chip" type="button" aria-pressed="false" data-interest="户外徒步"><svg class="icon check-ic" aria-hidden="true"><use href="#i-check"/></svg>户外徒步</button>
+      </div>
+    </div>
+
+    <div class="auth-actions">
+      <button id="btnWpCancel" class="btn" type="button">取消</button>
+      <button id="btnApplyPref" class="btn primary" type="submit">应用偏好并更新</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ===== 配套弹窗：默认出行偏好 ===== -->
+<dialog id="defaultPrefDialog" class="auth-dialog">
+  <form id="defaultPrefForm" novalidate>
+    <div class="dialog-head">
+      <div class="dialog-head-text">
+        <h2 class="dialog-title">默认出行偏好</h2>
+        <p class="dialog-sub">新建 AI 规划时将自动回填以下默认条件</p>
+      </div>
+      <button id="btnDpCloseX" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="form-2col">
+      <div class="field"><label for="dpTravelers">常见同行人数</label><input id="dpTravelers" class="input" value="2人同行" placeholder="如：2人同行"></div>
+      <div class="field"><label for="dpDays">默认出行天数</label><input id="dpDays" class="input num" type="number" min="1" max="15" value="3"></div>
+    </div>
+    <div class="form-2col">
+      <div class="field"><label for="dpBudget">参考人均预算（元）</label><input id="dpBudget" class="input num" type="number" min="100" step="100" value="2500"></div>
+      <div class="field"><label for="dpPace">偏好节奏</label>
+        <select id="dpPace" class="input">
+          <option value="轻松慢游">轻松慢游</option>
+          <option value="适中">适中</option>
+          <option value="紧凑">紧凑</option>
+        </select>
+      </div>
+    </div>
+    <div class="auth-actions">
+      <button id="btnDpCancel" class="btn" type="button">取消</button>
+      <button class="btn primary" type="submit">保存偏好</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ===== 配套弹窗：景点 / 地点详情 ===== -->
+<dialog id="spotDetailDialog" class="auth-dialog detail-dialog">
+  <div id="spotDetailBody"></div>
+</dialog>
+
+<!-- ===== 配套弹窗：行程节点编辑 / 新增 ===== -->
+<dialog id="itemEditDialog" class="auth-dialog">
+  <form id="itemEditForm" novalidate>
+    <div class="dialog-head">
+      <div class="dialog-head-text">
+        <h2 class="dialog-title" id="itemEditTitle">编辑活动节点</h2>
+        <p class="dialog-sub">修改后点击页面上方「保存更改」正式同步至云端</p>
+      </div>
+      <button id="btnIeCloseX" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="form-2col">
+      <div class="field"><label for="ieTime">时段</label><input id="ieTime" class="input num" placeholder="如：09:30 - 11:30"></div>
+      <div class="field"><label for="ieType">类型</label>
+        <select id="ieType" class="input">
+          <option value="景点">景点</option>
+          <option value="餐饮">餐饮</option>
+          <option value="住宿">住宿</option>
+          <option value="交通">交通</option>
+          <option value="其他">其他</option>
+        </select>
+      </div>
+    </div>
+    <div class="field"><label for="ieTitle">名称</label><input id="ieTitle" class="input" placeholder="景点或餐厅名称"></div>
+    <div class="field"><label for="ieLoc">地点位置</label><input id="ieLoc" class="input" placeholder="详细地址或片区"></div>
+    <div class="form-2col">
+      <div class="field"><label for="ieCost">预估费用（元）</label><input id="ieCost" class="input num" type="number" min="0" step="10" placeholder="0"></div>
+      <div class="field"><label for="ieDuration">预计耗时（分钟）</label><input id="ieDuration" class="input num" type="number" min="0" step="15" placeholder="60"></div>
+    </div>
+    <div class="field"><label for="ieDesc">简介</label><textarea id="ieDesc" class="input" rows="2" placeholder="活动内容说明"></textarea></div>
+    <div class="field"><label for="ieTip">实用贴士</label><input id="ieTip" class="input" placeholder="如：建议提前预约"></div>
+    <div class="auth-actions">
+      <button id="btnIeCancel" class="btn" type="button">取消</button>
+      <button id="btnIeSave" class="btn primary" type="submit">确定</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ===== 配套弹窗：登录 / 注册 / 忘记密码 ===== -->
+<dialog id="authDialog" class="auth-dialog auth-split">
+  <div class="auth-split-shell">
+    <!-- 左栏：品牌插画与核心亮点 -->
+    <aside class="auth-hero-panel" aria-hidden="true">
+      <div class="auth-hero-brand">
+        <span class="brand-logo"><svg class="icon"><use href="#i-brand-trace"/></svg></span>
+        <span class="brand-text">
+          <span class="auth-hero-brand-name">游迹</span>
+          <span class="auth-hero-brand-sub">AI 智能旅游规划助手</span>
+        </span>
+      </div>
+      <div class="auth-hero-copy">
+        <h2 class="auth-hero-title">让每一段旅程，都有迹可循</h2>
+        <p class="auth-hero-sub">探索世界 · 智能规划 · 省心出发</p>
+      </div>
+      <div class="auth-hero-pills">
+        <span class="auth-hero-pill"><svg class="icon"><use href="#i-spark"/></svg> AI 实时路线规划</span>
+        <span class="auth-hero-pill"><svg class="icon"><use href="#i-map"/></svg> 高德精准动线</span>
+        <span class="auth-hero-pill"><svg class="icon"><use href="#i-globe"/></svg> 旅友社区灵感</span>
+      </div>
+    </aside>
+
+    <!-- 右栏：登录 / 注册 / 密保找回 -->
+    <div class="auth-form-panel">
+      <button id="btnAuthCloseX" class="icon-btn auth-close-x" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+
+      <div id="authHeaderTabs" class="auth-tabs-line" role="tablist" aria-label="账号操作">
+        <button id="authTabLogin" class="auth-tab-line active" type="button" role="tab" aria-selected="true" data-auth-mode="login">账号登录</button>
+        <button id="authTabRegister" class="auth-tab-line" type="button" role="tab" aria-selected="false" data-auth-mode="register">新用户注册</button>
+      </div>
+
+      <form id="authPanelLogin" class="auth-panel active" novalidate>
+        <div class="field">
+          <label for="loginUser">用户名</label>
+          <div class="input-wrap">
+            <span class="input-lead-icon" aria-hidden="true"><svg class="icon"><use href="#i-user"/></svg></span>
+            <input id="loginUser" class="input has-lead" autocomplete="username" placeholder="请输入用户名">
+          </div>
+        </div>
+        <div class="field">
+          <label for="loginPass">密码</label>
+          <div class="input-wrap">
+            <span class="input-lead-icon" aria-hidden="true"><svg class="icon"><use href="#i-lock"/></svg></span>
+            <input id="loginPass" class="input has-lead has-trail" type="password" autocomplete="current-password" placeholder="请输入密码">
+            <button class="input-eye-btn" type="button" data-toggle-pass="loginPass" aria-label="显示密码" aria-pressed="false">
+              <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="auth-remember-row">
+          <label class="auth-check-label" for="loginRemember">
+            <input id="loginRemember" type="checkbox" checked>
+            <span>记住登录状态</span>
+          </label>
+          <button id="btnGoForgot" class="text-link" type="button">忘记密码？</button>
+        </div>
+        <p id="loginHint" class="hint" role="status" aria-live="polite"></p>
+        <div class="auth-submit-wrap">
+          <button id="btnDoLogin" class="btn primary lg block" type="submit">立即登录</button>
+        </div>
+        <p class="auth-legal-note">
+          登录即同意
+          <button id="btnOpenTerms" class="text-link" type="button">《服务协议》</button>
+          与
+          <button id="btnOpenPrivacy" class="text-link" type="button">《隐私政策》</button>
+        </p>
+      </form>
+
+      <form id="authPanelRegister" class="auth-panel" novalidate hidden>
+        <div class="field">
+          <label for="regUser">用户名</label>
+          <div class="input-wrap">
+            <span class="input-lead-icon" aria-hidden="true"><svg class="icon"><use href="#i-user"/></svg></span>
+            <input id="regUser" class="input has-lead" autocomplete="username" placeholder="3–64 位字符">
+          </div>
+        </div>
+        <div class="field">
+          <label for="regPass">设置密码</label>
+          <div class="input-wrap">
+            <span class="input-lead-icon" aria-hidden="true"><svg class="icon"><use href="#i-lock"/></svg></span>
+            <input id="regPass" class="input has-lead has-trail" type="password" autocomplete="new-password" placeholder="至少 6 位密码">
+            <button class="input-eye-btn" type="button" data-toggle-pass="regPass" aria-label="显示密码" aria-pressed="false">
+              <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="regPass2">确认密码</label>
+          <div class="input-wrap">
+            <span class="input-lead-icon" aria-hidden="true"><svg class="icon"><use href="#i-lock"/></svg></span>
+            <input id="regPass2" class="input has-lead has-trail" type="password" autocomplete="new-password" placeholder="请再次输入密码">
+            <button class="input-eye-btn" type="button" data-toggle-pass="regPass2" aria-label="显示密码" aria-pressed="false">
+              <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="regCaptchaCode">图形验证码</label>
+          <div class="captcha-row">
+            <input id="regCaptchaCode" class="input" autocomplete="off" maxlength="6" placeholder="输入右侧字符">
+            <button id="btnRegCaptchaRefresh" class="captcha-btn" type="button" title="点击刷新验证码" aria-label="刷新图形验证码">
+              <img id="regCaptchaImg" class="captcha-img" alt="图形验证码">
+            </button>
+          </div>
+        </div>
+        <p id="regHint" class="hint" role="status" aria-live="polite"></p>
+        <div class="auth-submit-wrap">
+          <button id="btnDoRegister" class="btn primary lg block" type="submit">注册账号</button>
+        </div>
+        <p class="auth-legal-note">
+          注册即同意
+          <button id="btnOpenTermsReg" class="text-link" type="button">《服务协议》</button>
+          与
+          <button id="btnOpenPrivacyReg" class="text-link" type="button">《隐私政策》</button>
+        </p>
+      </form>
+
+      <form id="authPanelForgot" class="auth-panel" novalidate hidden>
+        <div class="forgot-head">
+          <button id="btnBackToLogin" class="icon-btn" type="button" title="返回登录" aria-label="返回登录">
+            <svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>
+          </button>
+          <h2 class="dialog-title">密保找回密码</h2>
+        </div>
+        <p class="hint auth-desc">输入账号用户名验证密保问题后，即可重置新密码。</p>
+        <div class="field">
+          <label for="forgotUser">用户名</label>
+          <div class="forgot-lookup-row">
+            <input id="forgotUser" class="input" autocomplete="username" placeholder="请输入要找回的用户名">
+            <button id="btnForgotLookup" class="btn" type="button">获取密保</button>
+          </div>
+        </div>
+        <div id="forgotStep2" hidden>
+          <div class="sec-question-box">
+            <span class="sec-question-label">密保问题</span>
+            <div id="forgotQuestionText" class="sec-question-text"></div>
+          </div>
+          <div class="field"><label for="forgotAnswer">密保答案</label><input id="forgotAnswer" class="input" autocomplete="off" placeholder="请输入你设置的密保答案"></div>
+          <div class="field">
+            <label for="forgotPass">新密码</label>
+            <div class="input-wrap">
+              <span class="input-lead-icon" aria-hidden="true"><svg class="icon"><use href="#i-lock"/></svg></span>
+              <input id="forgotPass" class="input has-lead has-trail" type="password" autocomplete="new-password" placeholder="至少 6 位新密码">
+              <button class="input-eye-btn" type="button" data-toggle-pass="forgotPass" aria-label="显示密码" aria-pressed="false">
+                <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="forgotPass2">确认新密码</label>
+            <div class="input-wrap">
+              <span class="input-lead-icon" aria-hidden="true"><svg class="icon"><use href="#i-lock"/></svg></span>
+              <input id="forgotPass2" class="input has-lead has-trail" type="password" autocomplete="new-password" placeholder="请再次输入新密码">
+              <button class="input-eye-btn" type="button" data-toggle-pass="forgotPass2" aria-label="显示密码" aria-pressed="false">
+                <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="forgotCaptchaCode">图形验证码</label>
+            <div class="captcha-row">
+              <input id="forgotCaptchaCode" class="input" autocomplete="off" maxlength="6" placeholder="输入右侧字符">
+              <button id="btnForgotCaptchaRefresh" class="captcha-btn" type="button" title="点击刷新验证码" aria-label="刷新图形验证码">
+                <img id="forgotCaptchaImg" class="captcha-img" alt="图形验证码">
+              </button>
+            </div>
+          </div>
+        </div>
+        <p id="forgotHint" class="hint" role="status" aria-live="polite"></p>
+        <div class="auth-actions">
+          <button id="btnForgotCancel" class="btn" type="button">返回登录</button>
+          <button id="btnDoReset" class="btn primary" type="submit" hidden>重置密码</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</dialog>
+
+<!-- ===== 配套弹窗：服务协议与隐私政策 ===== -->
+<dialog id="legalDialog" class="auth-dialog">
+  <div class="dialog-head">
+    <div class="dialog-head-text">
+      <h2 class="dialog-title" id="legalTitle">用户服务协议</h2>
+      <p class="dialog-sub">游迹（TripTrace） · 账号与数据使用说明</p>
+    </div>
+    <button id="btnLegalCloseX" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+  </div>
+  <div id="legalBody" class="legal-body"></div>
+  <div class="auth-actions">
+    <button id="btnLegalConfirm" class="btn primary" type="button">我知道了</button>
+  </div>
+</dialog>
+
+<!-- ===== 配套弹窗：设置 / 修改密保 ===== -->
+<dialog id="securityDialog" class="auth-dialog">
+  <form id="securityForm" novalidate>
+    <h2 class="dialog-title" id="secDialogTitle">设置账号密保</h2>
+    <p class="hint auth-desc" id="secDialogDesc">为保障账号安全与支持密码找回，请先设置密保问题后再继续使用系统。</p>
+    <div class="field">
+      <label for="secQuestionSelect">选择密保问题</label>
+      <select id="secQuestionSelect" class="input">
+        <option value="您出生在哪座城市？">您出生在哪座城市？</option>
+        <option value="您母亲的姓名是？">您母亲的姓名是？</option>
+        <option value="您就读的小学名称是？">您就读的小学名称是？</option>
+        <option value="您最喜欢的旅行目的地是？">您最喜欢的旅行目的地是？</option>
+        <option value="您第一只宠物的名字是？">您第一只宠物的名字是？</option>
+        <option value="__custom__">自定义密保问题…</option>
+      </select>
+    </div>
+    <div class="field" id="secCustomWrap" hidden>
+      <label for="secQuestionCustom">自定义问题</label>
+      <input id="secQuestionCustom" class="input" maxlength="200" placeholder="请输入你的密保问题">
+    </div>
+    <div class="field"><label for="secAnswer">密保答案</label><input id="secAnswer" class="input" autocomplete="off" maxlength="120" placeholder="请牢记答案（英文不区分大小写）"></div>
+    <div class="field"><label for="secAnswer2">确认密保答案</label><input id="secAnswer2" class="input" autocomplete="off" maxlength="120" placeholder="请再次输入密保答案"></div>
+    <p id="secHint" class="hint" role="status" aria-live="polite"></p>
+    <div class="auth-actions">
+      <button id="btnSecSecondary" class="btn" type="button">退出登录</button>
+      <button id="btnSecSave" class="btn primary" type="submit">保存密保并继续</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ===== 配套弹窗：系统设置（偏好 / 服务检测 / 缓存清理） ===== -->
+<dialog id="sysSettingsDialog" class="auth-dialog post-dialog">
+  <div class="dialog-head">
+    <div class="dialog-head-text">
+      <h2 class="dialog-title">系统设置</h2>
+      <p class="dialog-sub">管理默认出行偏好、在线服务检测与本机临时缓存</p>
+    </div>
+    <button id="btnSysCloseX" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+  </div>
+  <div class="settings-list-card" style="border:1px solid var(--color-border);border-radius:var(--radius-md);overflow:hidden">
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <span class="settings-row-title"><svg class="icon" style="vertical-align:-2px;margin-right:6px" aria-hidden="true"><use href="#i-compass"/></svg>默认出行偏好</span>
+        <span class="settings-row-sub" id="settingsDefaultPrefDesc">自动回填至「AI 智能规划」工作台基础偏好条</span>
+      </div>
+      <button id="btnOpenDefaultPref" class="btn small" type="button">编辑偏好</button>
+    </div>
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <span class="settings-row-title"><svg class="icon" style="vertical-align:-2px;margin-right:6px" aria-hidden="true"><use href="#i-cloud"/></svg>服务连接状态</span>
+        <span class="settings-row-sub" id="settingsServiceDesc">正在检测在线服务状态…</span>
+      </div>
+      <button id="btnCheckStatus" class="btn small" type="button">重新检测</button>
+    </div>
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <span class="settings-row-title"><svg class="icon" style="vertical-align:-2px;margin-right:6px" aria-hidden="true"><use href="#i-trash"/></svg>清除缓存</span>
+        <span class="settings-row-sub">清理本机临时草案与偏好缓存（不影响云端账号数据）</span>
+      </div>
+      <button id="btnClearCache" class="btn small" type="button"><span id="cacheSizeText" class="num">0 KB</span> · 清除</button>
+    </div>
+  </div>
+  <div class="auth-actions">
+    <button id="btnSysCloseOk" class="btn" type="button">关闭</button>
+  </div>
+</dialog>
+
+<!-- ===== 配套弹窗：帖子详情与作者主页 ===== -->
+<dialog id="postDetailDialog" class="auth-dialog detail-dialog">
+  <div id="postDetailBody"></div>
+</dialog>
+
+<dialog id="authorDialog" class="auth-dialog detail-dialog">
+  <div id="authorDialogBody"></div>
+</dialog>
+
+<!-- ===== 配套弹窗：分享与导出方案 (海报预览 + 复制链接 + PDF/长图 + 发布社区) ===== -->
+<dialog id="shareExportDialog" class="auth-dialog share-export-dialog">
+  <div class="dialog-head">
+    <div class="dialog-head-text">
+      <h2 class="dialog-title" style="display:flex;align-items:center;gap:8px"><svg class="icon" aria-hidden="true" style="color:var(--color-accent)"><use href="#i-share"/></svg>分享与导出方案</h2>
+    </div>
+    <button id="btnShareDlgCloseX" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+  </div>
+  <div class="share-export-grid">
+    <div class="share-poster-col">
+      <div class="share-col-label">海报预览</div>
+      <div class="share-poster-card" id="sharePosterCard">
+        <div class="share-poster-cover"><img id="sharePosterImg" src="img/dest-hangzhou.jpg" alt="行程封面"></div>
+        <div class="share-poster-body">
+          <h3 class="share-poster-title" id="sharePosterTitle">行程方案</h3>
+          <span class="share-poster-brand">游迹 · AI 旅行规划助手</span>
+          <ol class="share-poster-days" id="sharePosterDays"></ol>
+          <div class="share-poster-qr-row">
+            <canvas id="shareQrCanvas" width="76" height="76" class="share-qr-canvas" aria-label="行程分享二维码"></canvas>
+            <div class="share-poster-qr-text">
+              <strong>扫码用手机查看行程</strong>
+              <span>游迹 · AI 旅行规划助手</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="share-actions-col">
+      <div class="share-block">
+        <label class="share-col-label" for="shareLinkInput">分享链接</label>
+        <div class="share-link-row">
+          <input id="shareLinkInput" class="input num" type="text" readonly value="">
+          <button id="btnShareCopyLink" class="btn primary small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg> 复制链接</button>
+        </div>
+        <div class="share-link-subrow" id="shareLinkMetaRow">
+          <span class="hint" id="shareLinkHint">任何持有链接的朋友均可免登录查看完整行程</span>
+          <button id="btnShareRevokeLink" class="link-btn-danger" type="button" hidden>撤销链接</button>
+        </div>
+      </div>
+      <div class="share-block">
+        <div class="share-col-label">导出文件</div>
+        <div class="share-export-btns">
+          <button id="btnShareExportPdf" class="btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> 导出 PDF 行程单</button>
+          <button id="btnShareDownloadPoster" class="btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-image"/></svg> 下载长图海报</button>
+        </div>
+      </div>
+      <div class="share-block">
+        <div class="share-col-label">发布到社区</div>
+        <div class="share-comm-card">
+          <div>
+            <div class="share-comm-title">同步发布到旅行社区，分享你的路线灵感</div>
+            <div class="share-comm-sub">与旅友交流心得，可获得社区推荐与点赞</div>
+          </div>
+          <button id="btnShareGoCommunity" class="btn primary small" type="button">去发布 →</button>
+        </div>
+      </div>
+      <div class="auth-actions" style="margin-top:auto">
+        <button id="btnShareDlgOk" class="btn" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<!-- ===== 配套弹窗：消费记账 / 编辑一笔 ===== -->
+<dialog id="expenseDialog" class="auth-dialog">
+  <form id="expenseForm" novalidate>
+    <div class="dialog-head">
+      <div class="dialog-head-text">
+        <h2 class="dialog-title" id="expenseDlgTitle">记一笔消费</h2>
+        <p class="dialog-sub">实时同步至行程预算看板与每日消费清单</p>
+      </div>
+      <button id="btnExpCloseX" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="form-2col">
+      <div class="field">
+        <label for="expDay">所属日程</label>
+        <select id="expDay" class="input num"></select>
+      </div>
+      <div class="field">
+        <label for="expCategory">消费分类</label>
+        <select id="expCategory" class="input">
+          <option value="住宿费用">住宿费用</option>
+          <option value="交通出行">交通出行</option>
+          <option value="餐饮美食">餐饮美食</option>
+          <option value="景点门票">景点门票</option>
+          <option value="其他开销">其他开销</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-2col">
+      <div class="field"><label for="expTitle">消费项目</label><input id="expTitle" class="input" maxlength="160" placeholder="如：西湖湖畔民宿或往返高铁票"></div>
+      <div class="field"><label for="expAmount">金额（元）</label><input id="expAmount" class="input num" type="number" min="0" step="1" placeholder="如：380"></div>
+    </div>
+    <div class="field"><label for="expNote">备注（选填）</label><input id="expNote" class="input" maxlength="500" placeholder="可记录人数分摊、门票套餐说明等"></div>
+    <div class="auth-actions">
+      <button id="btnExpCancel" class="btn" type="button">取消</button>
+      <button id="btnExpSave" class="btn primary" type="submit">保存记录</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ===== 侧滑抽屉：收藏地点详情与快速加入行程 ===== -->
+<div id="favDrawerBackdrop" class="drawer-backdrop" hidden></div>
+<aside id="favDrawer" class="fav-drawer" role="dialog" aria-modal="true" aria-labelledby="favDrawerName" hidden>
+  <div id="favDrawerHost" class="fav-drawer-inner"></div>
+</aside>
+
+<dialog id="adminDestDialog" class="auth-dialog wide-dialog">
+  <div class="dialog-head">
+    <div class="dialog-head-text">
+      <h2 class="dialog-title">热门城市管理</h2>
+      <p class="dialog-sub">置顶、上下架首页「热门推荐」城市，或基于站内数据刷新实时热度</p>
+    </div>
+    <button id="btnAdminDestCloseX" class="icon-btn dialog-close" type="button" aria-label="关闭弹窗"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+  </div>
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--space-3);gap:12px">
+    <span class="hint">置顶城市优先展示在首页最前，其余按实时热度倒序排列</span>
+    <button id="btnAdminRefreshHeat" class="btn primary small" type="button">刷新实时热度</button>
+  </div>
+  <div id="adminDestList" style="display:flex;flex-direction:column;gap:8px;max-height:380px;overflow-y:auto"></div>
+  <div class="auth-actions" style="margin-top:var(--space-4)">
+    <button id="btnAdminDestCloseOk" class="btn" type="button">关闭</button>
+  </div>
+</dialog>
+
+<div id="toastWrap" class="toast-wrap" aria-live="polite"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="js/api.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/map-cartoon.js"></script>
+<dialog id="adminAddDestDialog" class="auth-dialog">
+  <form id="adminAddDestForm" novalidate>
+    <div class="dialog-head">
+      <div class="dialog-head-text">
+        <h2 class="dialog-title">新增热门目的地</h2>
+        <p class="dialog-sub">配置新城市基本信息后即可上架到首页「热门推荐」</p>
+      </div>
+      <button id="btnAdminAddDestCloseX" class="icon-btn dialog-close" type="button" aria-label="关闭弹窗"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="form-2col">
+      <div class="field">
+        <label for="adCityCode">城市代码（英文）</label>
+        <input id="adCityCode" class="input" type="text" maxlength="40" placeholder="如：harbin" required>
+      </div>
+      <div class="field">
+        <label for="adCityName">城市名称</label>
+        <input id="adCityName" class="input" type="text" maxlength="40" placeholder="如：哈尔滨" required>
+      </div>
+    </div>
+    <div class="form-2col">
+      <div class="field">
+        <label for="adRegion">所属区域</label>
+        <select id="adRegion" class="input">
+          <option value="国内">国内</option>
+          <option value="国际">国际</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="adBudget">人均参考预算（元）</label>
+        <input id="adBudget" class="input num" type="number" min="100" max="99999" value="2200">
+      </div>
+    </div>
+    <div class="form-2col">
+      <div class="field">
+        <label for="adDays">建议游玩天数</label>
+        <input id="adDays" class="input" type="text" maxlength="24" value="3-4天" placeholder="如：3-4天">
+      </div>
+      <div class="field">
+        <label for="adSubtitle">城市一句话简介</label>
+        <input id="adSubtitle" class="input" type="text" maxlength="120" placeholder="如：冰雪大世界与俄式风情漫游">
+      </div>
+    </div>
+    <div class="field">
+      <label for="adCoverInput">城市风景封面图 <span class="label-opt">（可选，支持 JPG / PNG）</span></label>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <input id="adCoverInput" type="file" accept="image/*" hidden>
+        <button id="btnAdUploadCover" class="btn small" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> 上传风景图
+        </button>
+        <div id="adCoverPreviewWrap" hidden style="display:inline-flex;align-items:center;gap:8px">
+          <img id="adCoverPreview" src="" alt="城市风景图预览" style="width:56px;height:38px;object-fit:cover;border-radius:var(--radius-sm);border:1px solid var(--color-border)">
+          <button id="btnAdRemoveCover" class="btn small" type="button">移除</button>
+        </div>
+      </div>
+    </div>
+    <p id="adHint" class="hint" role="status" aria-live="polite"></p>
+    <div class="auth-actions">
+      <button id="btnAdminAddDestCancel" class="btn" type="button">取消</button>
+      <button id="btnAdminAddDestSave" class="btn primary" type="submit">保存并上架</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="adminKbViewDialog" class="auth-dialog wide-dialog">
+  <div class="dialog-head">
+    <div class="dialog-head-text">
+      <h2 class="dialog-title" id="adminKbViewTitle">攻略文档内容</h2>
+      <p class="dialog-sub" id="adminKbViewSub">向量知识库切片预览</p>
+    </div>
+    <button id="btnAdminKbViewCloseX" class="icon-btn dialog-close" type="button" aria-label="关闭弹窗"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+  </div>
+  <div id="adminKbViewBody" style="display:flex;flex-direction:column;gap:10px;max-height:420px;overflow-y:auto"></div>
+  <div class="auth-actions" style="margin-top:var(--space-4)">
+    <button id="btnAdminKbViewCloseOk" class="btn" type="button">关闭</button>
+  </div>
+</dialog>
+
+<dialog id="adminBanDialog" class="auth-dialog">
+  <form id="adminBanForm" novalidate>
+    <div class="dialog-head">
+      <div class="dialog-head-text">
+        <h2 class="dialog-title">封禁违规账号</h2>
+        <p class="dialog-sub" id="adminBanSub">选择封禁时长，封禁期间该账号将无法继续操作</p>
+      </div>
+      <button id="btnAdminBanCloseX" class="icon-btn dialog-close" type="button" aria-label="关闭弹窗"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="field">
+      <label for="adminBanDuration">封禁时长</label>
+      <select id="adminBanDuration" class="input">
+        <option value="1">封禁 1 天</option>
+        <option value="3">封禁 3 天</option>
+        <option value="7" selected>封禁 7 天</option>
+        <option value="30">封禁 30 天</option>
+        <option value="0">永久封禁</option>
+      </select>
+    </div>
+    <p id="adminBanHint" class="hint" role="status" aria-live="polite"></p>
+    <div class="auth-actions">
+      <button id="btnAdminBanCancel" class="btn" type="button">取消</button>
+      <button id="btnAdminBanConfirm" class="btn primary" type="submit">确认封禁</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="js/admin.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

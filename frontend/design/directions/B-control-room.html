@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>方向 B · 控制台 — 小游</title>
+<!-- 静态候选稿：不接后端。取自 Material 五态模型 + 技术极简（等宽/发丝边框/密集表）。 -->
+<style>
+:root{
+  --accent:oklch(0.78 0.12 75); --accent-dim:oklch(0.68 0.11 75); --accent-soft:oklch(0.28 0.05 75);
+  --bg:oklch(0.15 0.007 90); --surface:oklch(0.19 0.008 90); --surface2:oklch(0.23 0.009 90);
+  --line:oklch(0.30 0.009 90); --fg:oklch(0.94 0.007 90); --dim:oklch(0.66 0.010 90); --faint:oklch(0.50 0.010 90);
+  --font-text:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  --font-mono:ui-monospace,SFMono-Regular,Consolas,monospace;
+  --fs-title:19px; --fs-body:14px; --fs-caption:12px; --fs-micro:11px;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s6:24px; --s8:32px;
+  --enter:160ms; --exit:100ms; --ease:cubic-bezier(0.2,0,0,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+::selection{background:var(--accent-soft);color:var(--fg)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+body{background:var(--bg);color:var(--fg);font-family:var(--font-text);font-size:var(--fs-body);line-height:1.57}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+.topbar{border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;padding:var(--s3) var(--s6)}
+.mark{font-family:var(--font-mono);font-size:var(--fs-body);letter-spacing:0.02em}
+.mark span{color:var(--accent)}
+.meta{font-family:var(--font-mono);font-size:var(--fs-micro);color:var(--faint)}
+.layout{max-width:1440px;margin:0 auto;padding:var(--s6);display:grid;grid-template-columns:320px 1fr;gap:var(--s6)}
+.pane{border:1px solid var(--line);background:var(--surface)}
+.pane-head{padding:var(--s3);border-bottom:1px solid var(--line);font-family:var(--font-mono);font-size:var(--fs-caption);color:var(--dim)}
+.pane-body{padding:var(--s3)}
+.field{margin-bottom:var(--s3)}
+.field label{display:block;font-size:var(--fs-micro);color:var(--faint);margin-bottom:var(--s1)}
+.field input,.field select{width:100%;min-height:36px;background:var(--bg);border:1px solid var(--line);border-radius:0;padding:var(--s2);font-family:var(--font-mono);font-size:var(--fs-caption)}
+.field input:focus,.field select:focus{border-color:var(--accent)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}
+.opts{display:flex;flex-wrap:wrap;gap:var(--s1)}
+.opt{background:var(--bg);border:1px solid var(--line);border-radius:0;padding:var(--s1) var(--s2);font-size:var(--fs-micro);transition:background var(--enter) var(--ease)}
+.opt[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.btn{background:var(--surface2);border:1px solid var(--line);border-radius:0;min-height:36px;padding:var(--s2) var(--s4);font-size:var(--fs-caption);transition:transform var(--exit) var(--ease)}
+.btn:hover{border-color:var(--accent)}
+.btn:active{transform:scale(0.97)}
+.btn-primary{background:var(--accent);border-color:var(--accent);color:var(--bg);width:100%}
+.btn-primary:hover{background:var(--accent-dim)}
+.btn:disabled{opacity:0.45;cursor:not-allowed}
+.kv{display:grid;grid-template-columns:1fr auto;gap:var(--s1);font-family:var(--font-mono);font-size:var(--fs-caption);padding:var(--s1) 0;border-bottom:1px solid var(--line)}
+.kv dt{color:var(--faint)}
+.kv dd{color:var(--fg)}
+.summary{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);border-bottom:none}
+.summary div{padding:var(--s3);border-right:1px solid var(--line)}
+.summary div:last-child{border-right:none}
+.summary dt{font-family:var(--font-mono);font-size:var(--fs-micro);color:var(--faint)}
+.summary dd{font-family:var(--font-mono);font-size:var(--fs-title);margin-top:var(--s1)}
+table{width:100%;border-collapse:collapse;font-size:var(--fs-caption)}
+th{text-align:left;font-family:var(--font-mono);font-weight:400;font-size:var(--fs-micro);color:var(--faint);padding:var(--s2);border-bottom:1px solid var(--line)}
+td{padding:var(--s3) var(--s2);border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child,td:last-child{font-family:var(--font-mono);font-size:var(--fs-caption);color:var(--accent)}
+td:last-child{text-align:right;color:var(--fg)}
+td p{color:var(--dim);margin-top:var(--s1);font-size:var(--fs-caption)}
+.dayrow td:first-child{font-family:var(--font-mono);color:var(--fg);font-size:var(--fs-body);border-top:1px solid var(--accent)}
+.status{display:flex;gap:var(--s4);padding:var(--s3);font-family:var(--font-mono);font-size:var(--fs-micro);color:var(--faint);border-top:1px solid var(--line)}
+.status b{color:var(--dim);font-weight:400}
+@media(max-width:960px){.layout{grid-template-columns:1fr}.summary{grid-template-columns:1fr 1fr}.summary div{border-bottom:1px solid var(--line)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="mark">小游<span>/</span>plan</div>
+  <div class="meta">trip 04f2e1 · 本地模型 · 已连接</div>
+</header>
+
+<main class="layout">
+  <aside>
+    <section class="pane">
+      <div class="pane-head">规划参数</div>
+      <div class="pane-body">
+        <div class="field"><label for="dest">目的地</label><input id="dest" value="北京"></div>
+        <div class="grid2">
+          <div class="field"><label for="days">天数</label><input id="days" value="3"></div>
+          <div class="field"><label for="ppl">人数</label><input id="ppl" value="2"></div>
+        </div>
+        <div class="grid2">
+          <div class="field"><label for="budget">人均预算</label><input id="budget" value="2500"></div>
+          <div class="field"><label for="pace">节奏</label><select id="pace"><option>适中</option></select></div>
+        </div>
+        <div class="field"><label>偏好标签</label><div class="opts">
+          <button class="opt" aria-pressed="true">历史人文</button>
+          <button class="opt" aria-pressed="false">美食探店</button>
+          <button class="opt" aria-pressed="false">自然风光</button>
+          <button class="opt" aria-pressed="false">夜生活</button>
+        </div></div>
+        <button class="btn btn-primary" type="button">生成行程</button>
+        <p class="meta" style="margin-top:var(--s2)">完成 · 24 s · 6 chunks</p>
+      </div>
+    </section>
+
+    <section class="pane" style="margin-top:var(--s3)">
+      <div class="pane-head">目的地读数</div>
+      <div class="pane-body">
+        <dl class="kv"><dt>天气</dt><dd>晴转多云 22C</dd></dl>
+        <dl class="kv"><dt>湿度</dt><dd>41%</dd></dl>
+        <dl class="kv"><dt>风</dt><dd>北 2 级</dd></dl>
+        <dl class="kv"><dt>坐标</dt><dd>39.9042, 116.4074</dd></dl>
+        <dl class="kv"><dt>更新</dt><dd>09:10</dd></dl>
+      </div>
+    </section>
+  </aside>
+
+  <section>
+    <div class="pane">
+      <div class="pane-head">北京 / 三日 / 2 人 / 历史人文优先</div>
+      <dl class="summary">
+        <div><dt>预算</dt><dd>2480</dd></div>
+        <div><dt>景点</dt><dd>6</dd></div>
+        <div><dt>步行</dt><dd>14 km</dd></div>
+        <div><dt>预约项</dt><dd>2</dd></div>
+      </dl>
+      <table>
+        <thead><tr><th style="width:120px">时间</th><th>安排</th><th style="width:90px">费用</th></tr></thead>
+        <tbody>
+          <tr class="dayrow"><td colspan="3">D1 / 城轴与宫苑</td></tr>
+          <tr><td>08:30-12:00</td><td>故宫博物院<p>午门进神武门出，需提前 7 天预约，周一闭馆</p></td><td>60</td></tr>
+          <tr><td>12:20-13:30</td><td>景山公园<p>万春亭俯瞰中轴线</p></td><td>2</td></tr>
+          <tr><td>18:00-20:30</td><td>什刹海夜游<p>烟袋斜街一带晚餐，旺季排队</p></td><td>120</td></tr>
+          <tr class="dayrow"><td colspan="3">D2 / 长城与回城</td></tr>
+          <tr><td>07:30-15:00</td><td>慕田峪长城<p>含摆渡与缆车，缆车上滑道下</p></td><td>245</td></tr>
+          <tr><td>19:00-21:00</td><td>三里屯<p>返回市区后休息</p></td><td>180</td></tr>
+        </tbody>
+      </table>
+      <div class="status"><span>校验</span><b>开放时间已核对</b><span>来源</span><b>攻略切片 6</b><span>提示</span><b>出行前确认预约</b></div>
+    </div>
+  </section>
+</main>
+</body>
+</html>

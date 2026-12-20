@@ -1,0 +1,12 @@
+{
+  "name": "ai-travel-planner-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AI 智能旅游规划助手 - 独立前端子项目",
+  "scripts": {
+    "dev": "node dev-server.mjs",
+    "tokens": "node design/build-tokens.mjs",
+    "audit": "node design/audit.mjs"
+  }
+}

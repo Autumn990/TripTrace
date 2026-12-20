@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>方向 C · 地图册 — 小游</title>
+<!-- 静态候选稿：不接后端。结构隐喻来自地图册的分栏与坐标注记，配色克制。 -->
+<style>
+:root{
+  --accent:oklch(0.62 0.13 45); --accent-hover:oklch(0.54 0.13 45); --accent-soft:oklch(0.95 0.03 45);
+  --n0:oklch(0.99 0.004 90); --n50:oklch(0.97 0.006 90); --n100:oklch(0.94 0.007 90);
+  --n200:oklch(0.88 0.008 90); --n300:oklch(0.78 0.009 90); --n400:oklch(0.62 0.010 90);
+  --n500:oklch(0.48 0.011 90); --n600:oklch(0.36 0.010 90); --n700:oklch(0.20 0.008 90);
+  --font-text:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  --font-mono:ui-monospace,SFMono-Regular,Consolas,monospace;
+  --fs-display:34px; --fs-title1:24px; --fs-title2:19px; --fs-title3:16px; --fs-body:14px; --fs-caption:12px; --fs-micro:11px;
+  --radius-sm:4px; --radius-md:8px; --radius-lg:12px;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s6:24px; --s8:32px; --s12:48px;
+  --enter:160ms; --exit:100ms; --ease:cubic-bezier(0.2,0,0,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+::selection{background:var(--accent-soft);color:var(--n700)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+body{font-family:var(--font-text);font-size:var(--fs-body);line-height:1.57;color:var(--n700);background:var(--n50)}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+.topbar{background:var(--n0);border-bottom:1px solid var(--n200);padding:var(--s4) var(--s6);display:flex;justify-content:space-between;align-items:center}
+.brand{font-size:var(--fs-title2);font-weight:500;letter-spacing:-0.01em}
+.brand small{font-size:var(--fs-caption);font-weight:400;color:var(--n400);margin-left:var(--s3)}
+.model{border:1px solid var(--n200);border-radius:var(--radius-sm);background:var(--n0);padding:var(--s2) var(--s3);min-height:36px}
+.layout{max-width:1440px;margin:0 auto;padding:var(--s8) var(--s6);display:grid;grid-template-columns:320px 1fr;gap:var(--s12)}
+.panel{background:var(--n0);border:1px solid var(--n200);border-radius:var(--radius-md);padding:var(--s4)}
+.panel h2{font-size:var(--fs-title3);font-weight:500;margin-bottom:var(--s4)}
+.field{margin-bottom:var(--s3)}
+.field label{display:block;font-size:var(--fs-caption);color:var(--n400);margin-bottom:var(--s1)}
+.field input,.field select{width:100%;min-height:36px;border:1px solid var(--n200);border-radius:var(--radius-sm);padding:var(--s2) var(--s3);background:var(--n0)}
+.field input:focus,.field select:focus{border-color:var(--accent)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}
+.tags{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.tag{border:1px solid var(--n200);background:var(--n0);border-radius:var(--radius-sm);padding:var(--s1) var(--s2);font-size:var(--fs-caption)}
+.tag[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-hover)}
+.btn{border:1px solid var(--n200);background:var(--n0);border-radius:var(--radius-sm);min-height:36px;padding:var(--s2) var(--s4);transition:transform var(--exit) var(--ease)}
+.btn:hover{border-color:var(--accent)}
+.btn:active{transform:scale(0.97)}
+.btn-primary{background:var(--accent);border-color:var(--accent);color:var(--n0);width:100%}
+.btn-primary:hover{background:var(--accent-hover)}
+.btn:disabled{opacity:0.5;cursor:not-allowed}
+.note{font-size:var(--fs-caption);color:var(--n400);margin-top:var(--s2)}
+.divider{height:1px;background:var(--n200);margin:var(--s6) 0}
+.coord{font-family:var(--font-mono);font-size:var(--fs-micro);color:var(--n400)}
+.weather{font-size:var(--fs-title1);font-weight:500;margin-bottom:var(--s1)}
+.hero{display:grid;grid-template-columns:1fr auto;gap:var(--s6);align-items:end;border-bottom:1px solid var(--n200);padding-bottom:var(--s4);margin-bottom:var(--s6)}
+.hero h1{font-size:var(--fs-display);font-weight:500;letter-spacing:-0.02em;line-height:1.18}
+.hero .coord{text-align:right;line-height:1.8}
+.leg{display:grid;grid-template-columns:100px 1fr;gap:var(--s6);margin-bottom:var(--s6)}
+.leg-no{font-family:var(--font-mono);font-size:var(--fs-caption);color:var(--accent-hover);border-left:2px solid var(--accent);padding-left:var(--s2)}
+.leg-no b{display:block;font-family:var(--font-text);font-size:var(--fs-title3);color:var(--n700);font-weight:500;margin-top:var(--s1)}
+.stops{display:grid;gap:var(--s2)}
+.stop{background:var(--n0);border:1px solid var(--n200);border-radius:var(--radius-md);padding:var(--s3) var(--s4);display:grid;grid-template-columns:96px 1fr auto;gap:var(--s4);align-items:start}
+.stop time{font-family:var(--font-mono);font-size:var(--fs-caption);color:var(--n400)}
+.stop h3{font-size:var(--fs-title3);font-weight:500;margin-bottom:var(--s1)}
+.stop p{font-size:var(--fs-caption);color:var(--n400)}
+.stop .cost{font-family:var(--font-mono);font-size:var(--fs-caption);color:var(--n600)}
+.footer-note{border-top:1px solid var(--n200);padding-top:var(--s4);font-size:var(--fs-caption);color:var(--n400);display:flex;gap:var(--s4)}
+@media(max-width:960px){.layout{grid-template-columns:1fr;gap:var(--s8)}.hero{grid-template-columns:1fr}.hero .coord{text-align:left}.leg{grid-template-columns:1fr;gap:var(--s2)}.stop{grid-template-columns:1fr;gap:var(--s1)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">小游<small>行程地图册</small></div>
+  <select class="model" aria-label="选择模型"><option>本地模型 · qwen2.5</option><option>云端模型 · qwen-plus</option></select>
+</header>
+
+<main class="layout">
+  <aside>
+    <section class="panel">
+      <h2>规划参数</h2>
+      <div class="field"><label for="dest">目的地</label><input id="dest" value="北京"></div>
+      <div class="row">
+        <div class="field"><label for="days">天数</label><input id="days" value="3"></div>
+        <div class="field"><label for="ppl">人数</label><input id="ppl" value="2 人"></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="budget">人均预算</label><input id="budget" value="2500"></div>
+        <div class="field"><label for="pace">节奏</label><select id="pace"><option>适中</option></select></div>
+      </div>
+      <div class="field"><label>偏好</label><div class="tags">
+        <button class="tag" aria-pressed="true">历史人文</button>
+        <button class="tag" aria-pressed="false">美食探店</button>
+        <button class="tag" aria-pressed="false">自然风光</button>
+        <button class="tag" aria-pressed="false">夜生活</button>
+      </div></div>
+      <button class="btn btn-primary" type="button">生成行程</button>
+      <p class="note">已生成 · 引用 6 段攻略切片</p>
+    </section>
+
+    <div class="divider"></div>
+
+    <section class="panel">
+      <h2>目的地读数</h2>
+      <div class="weather">22° 晴转多云</div>
+      <p class="note">湿度 41% · 北风 2 级</p>
+      <p class="coord" style="margin-top:var(--s3)">39.9042 N / 116.4074 E<br>数据更新 09:10</p>
+    </section>
+  </aside>
+
+  <section>
+    <div class="hero">
+      <h1>北京三日</h1>
+      <div class="coord">2 人 / 人均 2,480 元<br>步行与地铁为主 · 历史人文优先</div>
+    </div>
+
+    <div class="leg">
+      <div class="leg-no">D1<b>城轴与宫苑</b></div>
+      <div class="stops">
+        <article class="stop"><time>08:30–12:00</time><div><h3>故宫博物院</h3><p>午门进神武门出 · 需提前 7 天预约 · 周一闭馆</p></div><span class="cost">¥ 60</span></article>
+        <article class="stop"><time>12:20–13:30</time><div><h3>景山公园</h3><p>万春亭俯瞰中轴线全景</p></div><span class="cost">¥ 2</span></article>
+        <article class="stop"><time>18:00–20:30</time><div><h3>什刹海夜游</h3><p>沿湖步行 · 烟袋斜街晚餐 · 旺季排队</p></div><span class="cost">¥ 120</span></article>
+      </div>
+    </div>
+
+    <div class="leg">
+      <div class="leg-no">D2<b>长城与回城</b></div>
+      <div class="stops">
+        <article class="stop"><time>07:30–15:00</time><div><h3>慕田峪长城</h3><p>含往返摆渡与缆车 · 比八达岭人少</p></div><span class="cost">¥ 245</span></article>
+        <article class="stop"><time>19:00–21:00</time><div><h3>三里屯</h3><p>返回市区后休息 · 太古里周边晚餐</p></div><span class="cost">¥ 180</span></article>
+      </div>
+    </div>
+
+    <div class="footer-note"><span>开放时间已核对</span><span>门票来自攻略切片</span><span>出行前请确认预约状态</span></div>
+  </section>
+</main>
+</body>
+</html>
