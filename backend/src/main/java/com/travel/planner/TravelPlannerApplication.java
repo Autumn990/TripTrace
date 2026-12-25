@@ -2,6 +2,7 @@ package com.travel.planner;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * 应用启动入口：引导 Spring Boot 容器、启动内嵌 Tomcat，是整个请求链路的起点。
@@ -10,6 +11,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * 同时托管 src/main/resources/static 下的前端页面，浏览器经 controller 的 SSE 接口获取流式结果。
  */
 @SpringBootApplication
+@EnableScheduling
 public class TravelPlannerApplication {
 
     /**

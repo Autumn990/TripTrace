@@ -4,10 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>游迹 · AI 旅行规划助手</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <link rel="stylesheet" href="css/tokens.generated.css">
 <link rel="stylesheet" href="css/style.css">
 <link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="manifest" href="manifest.webmanifest">
 </head>
 <body>
 
@@ -103,6 +104,8 @@
       <a class="nav-item" href="#/admin/knowledge" data-route="admin" data-admin-tab="knowledge" data-admin-nav="1" hidden><svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg><span>攻略知识库</span></a>
       <a class="nav-item" href="#/admin/community" data-route="admin" data-admin-tab="community" data-admin-nav="1" hidden><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg><span>AI 社区治理</span></a>
       <a class="nav-item" href="#/admin/users" data-route="admin" data-admin-tab="users" data-admin-nav="1" hidden><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>用户台账</span></a>
+      <a class="nav-item" href="#/admin/eval" data-route="admin" data-admin-tab="eval" data-admin-nav="1" hidden><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span>模型评测</span></a>
+      <a class="nav-item" href="#/admin/audit" data-route="admin" data-admin-tab="audit" data-admin-nav="1" hidden><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg><span>审计日志</span></a>
     </nav>
 
     <div class="sidebar-foot-wrap">
@@ -209,6 +212,10 @@
             <p class="ws-title-sub">输入旅行需求，AI 实时生成与微调行程方案</p>
           </div>
           <div class="head-actions">
+            <label class="btn small" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer" title="开启后先多步查证再整理行程">
+              <input id="wsDeepMode" type="checkbox"> 深度查证
+            </label>
+            <button id="btnWsHistory" class="btn small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg> 历史对话</button>
             <div class="ws-trip-picker" id="wsTripPicker">
               <button id="btnWsTripPicker" class="btn small ws-trip-picker-btn" type="button" aria-haspopup="listbox" aria-expanded="false">
                 <svg class="icon" aria-hidden="true"><use href="#i-route"/></svg>
@@ -240,6 +247,7 @@
             <div id="wsMessages" class="ws-messages" role="log" aria-live="polite" aria-label="AI 规划对话"></div>
 
             <div class="ws-composer-wrap">
+              <div class="hint" style="margin-bottom:4px" role="note">AI 生成内容仅供参考，出行前请核实官方营业时间与票价。</div>
               <div class="ws-quick-chips" id="wsQuickChips">
                 <button class="ws-quick-chip" type="button" data-ws-q="把整体节奏放轻松一点，减少每天赶路">节奏放轻松</button>
                 <button class="ws-quick-chip" type="button" data-ws-q="增加几家当地人常去的特色美食餐厅">增加特色美食</button>
@@ -247,7 +255,7 @@
                 <button class="ws-quick-chip" type="button" data-ws-q="如果遇到下雨天，帮我准备一套室内备选路线">雨天备选路线</button>
               </div>
               <form id="wsForm" class="ws-composer">
-                <textarea id="wsInput" rows="2" placeholder="告诉 AI 你的旅行需求或具体修改想法，如：把第二天下午节奏放慢一点，想加个法喜寺…" aria-label="输入旅行需求或修改想法"></textarea>
+                <textarea id="wsInput" rows="2" maxlength="2000" placeholder="告诉 AI 你的旅行需求或具体修改想法，如：把第二天下午节奏放慢一点，想加个法喜寺…" aria-label="输入旅行需求或修改想法"></textarea>
                 <button id="btnWsSend" class="btn primary square" type="submit" aria-label="发送">
                   <svg class="icon" aria-hidden="true"><use href="#i-send"/></svg>
                 </button>
@@ -369,7 +377,10 @@
               <button class="plan-mode-tab active" type="button" role="tab" aria-selected="true" data-plan-mode="timeline">行程时间轴</button>
               <button class="plan-mode-tab" type="button" role="tab" aria-selected="false" data-plan-mode="map">路线地图</button>
               <button class="plan-mode-tab" type="button" role="tab" aria-selected="false" data-plan-mode="budget">预算明细</button>
+              <button class="plan-mode-tab" type="button" role="tab" aria-selected="false" data-plan-mode="checklist">行前清单</button>
+              <button class="plan-mode-tab" type="button" role="tab" aria-selected="false" data-plan-mode="collab">同行协作</button>
             </div>
+            <button id="btnPlanOptimizeRoute" class="btn small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-route"/></svg> 顺路重排</button>
             <button id="btnPlanAddExpense" class="btn small primary" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> 记一笔</button>
             <button id="btnFavTrip" class="btn small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg> 收藏</button>
             <button id="btnEditTrip" class="btn small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg> 编辑日程</button>
@@ -451,6 +462,13 @@
         </div>
 
         <div id="planBudgetHost" class="plan-budget-host" hidden></div>
+        <div id="planChecklistHost" class="plan-budget-host" hidden></div>
+        <div id="planCollabHost" class="plan-budget-host" hidden></div>
+      </section>
+
+      <!-- ===== 视图 5.5：免登录只读分享页 (#/share/:token) ===== -->
+      <section class="view" data-view="share">
+        <div id="sharePageHost"></div>
       </section>
 
       <!-- ===== 视图 6：收藏地点 (收藏地点.png) ===== -->
@@ -506,6 +524,7 @@
             </div>
             <div id="myPostsState"></div>
             <div id="myPostsGrid" class="post-grid-3"></div>
+            <div id="myPostsPager" class="pager" hidden></div>
           </div>
 
           <div id="profileTabTrips" class="profile-tab-panel" hidden>
@@ -555,7 +574,12 @@
         </select>
       </div>
     </div>
-    <input id="postTripId" type="hidden" value="">
+    <div class="field">
+      <label for="postTripId">关联我的行程（选填）</label>
+      <select id="postTripId" class="input">
+        <option value="">不附带结构化行程（纯游记心得）</option>
+      </select>
+    </div>
     <div class="field">
       <label for="postContent">游记正文 / 路线心得</label>
       <div class="editor-toolbar" aria-label="文本快捷排版">
@@ -594,8 +618,8 @@
       </div>
       <button id="btnFavCloseX" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
-    <div class="field"><label for="favName">地点名称</label><input id="favName" class="input" placeholder="如：灵隐寺"></div>
-    <div class="field"><label for="favLoc">地理位置</label><input id="favLoc" class="input" placeholder="如：杭州市 · 西湖区法云弄1号"></div>
+    <div class="field"><label for="favName">地点名称</label><input id="favName" class="input" maxlength="200" placeholder="如：灵隐寺"></div>
+    <div class="field"><label for="favLoc">地理位置</label><input id="favLoc" class="input" maxlength="255" placeholder="如：杭州市 · 西湖区法云弄1号"></div>
     <div class="form-2col">
       <div class="field"><label for="favCategory">地点分类</label>
         <select id="favCategory" class="input">
@@ -625,7 +649,7 @@
         <button class="tag-pick-chip" type="button" aria-pressed="false" data-tag="夜景打卡">夜景打卡</button>
       </div>
     </div>
-    <div class="field"><label for="favNote">介绍 / 备注（选填）</label><textarea id="favNote" class="input" rows="3" placeholder="简单记一笔：门票、开放提醒或推荐理由…"></textarea></div>
+    <div class="field"><label for="favNote">介绍 / 备注（选填）</label><textarea id="favNote" class="input" rows="3" maxlength="1000" placeholder="简单记一笔：门票、开放提醒或推荐理由…"></textarea></div>
     <div class="field">
       <label for="favImageInput">地点图片 <span class="label-opt">（可选，支持 JPG / PNG）</span></label>
       <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
@@ -909,14 +933,14 @@
           <label for="loginUser">用户名</label>
           <div class="input-wrap">
             <span class="input-lead-icon" aria-hidden="true"><svg class="icon"><use href="#i-user"/></svg></span>
-            <input id="loginUser" class="input has-lead" autocomplete="username" placeholder="请输入用户名">
+            <input id="loginUser" class="input has-lead" maxlength="64" autocomplete="username" placeholder="请输入用户名">
           </div>
         </div>
         <div class="field">
           <label for="loginPass">密码</label>
           <div class="input-wrap">
             <span class="input-lead-icon" aria-hidden="true"><svg class="icon"><use href="#i-lock"/></svg></span>
-            <input id="loginPass" class="input has-lead has-trail" type="password" autocomplete="current-password" placeholder="请输入密码">
+            <input id="loginPass" class="input has-lead has-trail" maxlength="64" type="password" autocomplete="current-password" placeholder="请输入密码">
             <button class="input-eye-btn" type="button" data-toggle-pass="loginPass" aria-label="显示密码" aria-pressed="false">
               <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>
             </button>
@@ -946,14 +970,14 @@
           <label for="regUser">用户名</label>
           <div class="input-wrap">
             <span class="input-lead-icon" aria-hidden="true"><svg class="icon"><use href="#i-user"/></svg></span>
-            <input id="regUser" class="input has-lead" autocomplete="username" placeholder="3–64 位字符">
+            <input id="regUser" class="input has-lead" maxlength="64" autocomplete="username" placeholder="3–64 位字符">
           </div>
         </div>
         <div class="field">
           <label for="regPass">设置密码</label>
           <div class="input-wrap">
             <span class="input-lead-icon" aria-hidden="true"><svg class="icon"><use href="#i-lock"/></svg></span>
-            <input id="regPass" class="input has-lead has-trail" type="password" autocomplete="new-password" placeholder="至少 6 位密码">
+            <input id="regPass" class="input has-lead has-trail" maxlength="64" type="password" autocomplete="new-password" placeholder="至少 6 位密码">
             <button class="input-eye-btn" type="button" data-toggle-pass="regPass" aria-label="显示密码" aria-pressed="false">
               <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>
             </button>
@@ -963,7 +987,7 @@
           <label for="regPass2">确认密码</label>
           <div class="input-wrap">
             <span class="input-lead-icon" aria-hidden="true"><svg class="icon"><use href="#i-lock"/></svg></span>
-            <input id="regPass2" class="input has-lead has-trail" type="password" autocomplete="new-password" placeholder="请再次输入密码">
+            <input id="regPass2" class="input has-lead has-trail" maxlength="64" type="password" autocomplete="new-password" placeholder="请再次输入密码">
             <button class="input-eye-btn" type="button" data-toggle-pass="regPass2" aria-label="显示密码" aria-pressed="false">
               <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>
             </button>
@@ -1127,6 +1151,20 @@
       </div>
       <button id="btnClearCache" class="btn small" type="button"><span id="cacheSizeText" class="num">0 KB</span> · 清除</button>
     </div>
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <span class="settings-row-title"><svg class="icon" style="vertical-align:-2px;margin-right:6px" aria-hidden="true"><use href="#i-lock"/></svg>修改登录密码</span>
+        <span class="settings-row-sub">修改后旧设备登录状态将自动失效，需重新验证</span>
+      </div>
+      <button id="btnOpenChangePwd" class="btn small" type="button">修改密码</button>
+    </div>
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <span class="settings-row-title"><svg class="icon" style="vertical-align:-2px;margin-right:6px" aria-hidden="true"><use href="#i-close"/></svg>注销账号</span>
+        <span class="settings-row-sub">永久删除当前账号及其个人行程、收藏与发帖数据</span>
+      </div>
+      <button id="btnOpenDeleteAccount" class="btn small danger-text" type="button">申请注销</button>
+    </div>
   </div>
   <div class="auth-actions">
     <button id="btnSysCloseOk" class="btn" type="button">关闭</button>
@@ -1134,10 +1172,6 @@
 </dialog>
 
 <!-- ===== 配套弹窗：帖子详情与作者主页 ===== -->
-<dialog id="postDetailDialog" class="auth-dialog detail-dialog">
-  <div id="postDetailBody"></div>
-</dialog>
-
 <dialog id="authorDialog" class="auth-dialog detail-dialog">
   <div id="authorDialogBody"></div>
 </dialog>
@@ -1233,9 +1267,13 @@
     </div>
     <div class="form-2col">
       <div class="field"><label for="expTitle">消费项目</label><input id="expTitle" class="input" maxlength="160" placeholder="如：西湖湖畔民宿或往返高铁票"></div>
-      <div class="field"><label for="expAmount">金额（元）</label><input id="expAmount" class="input num" type="number" min="0" step="1" placeholder="如：380"></div>
+      <div class="field"><label for="expAmount">金额（元）</label><input id="expAmount" class="input num" type="number" min="0" step="0.01" placeholder="如：380.50"></div>
     </div>
-    <div class="field"><label for="expNote">备注（选填）</label><input id="expNote" class="input" maxlength="500" placeholder="可记录人数分摊、门票套餐说明等"></div>
+    <div class="field"><label for="expNote">备注（选填）</label><input id="expNote" class="input" maxlength="500" placeholder="可记录门票套餐说明等"></div>
+    <div class="form-2col">
+      <div class="field"><label for="expPayer">付款人（AA 结算可选）</label><input id="expPayer" class="input" maxlength="64" placeholder="如：小王"></div>
+      <div class="field"><label for="expSplit">参与分摊人（逗号分隔）</label><input id="expSplit" class="input" maxlength="500" placeholder="如：小王, 小李, 小张"></div>
+    </div>
     <div class="auth-actions">
       <button id="btnExpCancel" class="btn" type="button">取消</button>
       <button id="btnExpSave" class="btn primary" type="submit">保存记录</button>
@@ -1269,8 +1307,9 @@
 
 <div id="toastWrap" class="toast-wrap" aria-live="polite"></div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script src="js/api.js"></script>
+<script src="js/qr-encoder.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/map-cartoon.js"></script>
 <dialog id="adminAddDestDialog" class="auth-dialog">
@@ -1377,7 +1416,96 @@
   </form>
 </dialog>
 
+<dialog id="wsHistoryDialog" class="auth-dialog wide-dialog">
+  <div class="dialog-head">
+    <div class="dialog-head-text">
+      <h2 class="dialog-title">历史规划对话</h2>
+      <p class="dialog-sub">选择历史会话可恢复对话上下文及关联草案</p>
+    </div>
+    <button id="btnWsHistCloseX" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+  </div>
+  <div id="wsHistoryList" style="display:flex;flex-direction:column;gap:8px;max-height:380px;overflow-y:auto"></div>
+  <div class="auth-actions" style="margin-top:var(--space-4)">
+    <button id="btnWsHistCloseOk" class="btn" type="button">关闭</button>
+  </div>
+</dialog>
+
+<dialog id="changePwdDialog" class="auth-dialog">
+  <form id="changePwdForm" novalidate>
+    <div class="dialog-head">
+      <div class="dialog-head-text">
+        <h2 class="dialog-title">修改密码</h2>
+        <p class="dialog-sub">修改成功后将签发新凭证并让其他设备下线</p>
+      </div>
+      <button id="btnCpCloseX" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="field"><label for="cpOldPass">当前密码</label><input id="cpOldPass" class="input" type="password" autocomplete="current-password" required></div>
+    <div class="field"><label for="cpNewPass">新密码（至少 6 位）</label><input id="cpNewPass" class="input" type="password" autocomplete="new-password" minlength="6" required></div>
+    <div class="field"><label for="cpConfirmPass">确认新密码</label><input id="cpConfirmPass" class="input" type="password" autocomplete="new-password" minlength="6" required></div>
+    <p id="cpHint" class="hint" role="status" aria-live="polite"></p>
+    <div class="auth-actions">
+      <button id="btnCpCancel" class="btn" type="button">取消</button>
+      <button id="btnCpSave" class="btn primary" type="submit">保存新密码</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="deleteAccountDialog" class="auth-dialog">
+  <form id="deleteAccountForm" novalidate>
+    <div class="dialog-head">
+      <div class="dialog-head-text">
+        <h2 class="dialog-title">确认注销账号</h2>
+        <p class="dialog-sub">此操作不可恢复，请输入当前密码确认永久删除个人数据</p>
+      </div>
+      <button id="btnDaCloseX" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="field"><label for="daPassword">当前登录密码</label><input id="daPassword" class="input" type="password" autocomplete="current-password" required></div>
+    <p id="daHint" class="hint" role="status" aria-live="polite"></p>
+    <div class="auth-actions">
+      <button id="btnDaCancel" class="btn" type="button">取消</button>
+      <button id="btnDaConfirm" class="btn danger-text" type="submit">永久注销账号</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="reportDialog" class="auth-dialog">
+  <form id="reportForm" novalidate>
+    <div class="dialog-head">
+      <div class="dialog-head-text">
+        <h2 class="dialog-title">举报违规内容</h2>
+        <p class="dialog-sub">管理员将在后台核实处理，感谢维护社区环境</p>
+      </div>
+      <button id="btnRptCloseX" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="field">
+      <label for="rptReason">举报原因</label>
+      <select id="rptReason" class="input">
+        <option value="垃圾广告或导流">垃圾广告或导流</option>
+        <option value="涉嫌诈骗或虚假信息">涉嫌诈骗或虚假信息</option>
+        <option value="不当言论或恶意辱骂">不当言论或恶意辱骂</option>
+        <option value="涉黄涉赌或违禁内容">涉黄涉赌或违禁内容</option>
+        <option value="侵犯隐私或版权">侵犯隐私或版权</option>
+      </select>
+    </div>
+    <div class="field"><label for="rptDetail">补充说明（选填）</label><textarea id="rptDetail" class="input" rows="3" maxlength="500" placeholder="可描述具体违规位置或问题"></textarea></div>
+    <p id="rptHint" class="hint" role="status" aria-live="polite"></p>
+    <div class="auth-actions">
+      <button id="btnRptCancel" class="btn" type="button">取消</button>
+      <button id="btnRptSubmit" class="btn primary" type="submit">提交举报</button>
+    </div>
+  </form>
+</dialog>
+
 <script src="js/admin.js"></script>
+<script src="js/app-core.js"></script>
+<script src="js/app-auth.js"></script>
+<script src="js/app-home.js"></script>
+<script src="js/app-workspace.js"></script>
+<script src="js/app-plan.js"></script>
+<script src="js/app-trips.js"></script>
+<script src="js/app-favorites.js"></script>
+<script src="js/app-community.js"></script>
+<script src="js/app-share.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

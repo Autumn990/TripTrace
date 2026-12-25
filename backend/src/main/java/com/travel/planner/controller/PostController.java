@@ -31,6 +31,9 @@ public class PostController {
     private final TravelPostService postService;
     private final CurrentUser currentUser;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.travel.planner.service.ContentReportService reportService;
+
     public PostController(TravelPostService postService, CurrentUser currentUser) {
         this.postService = postService;
         this.currentUser = currentUser;
@@ -135,5 +138,27 @@ public class PostController {
     public TripService.TripResult cloneTrip(@PathVariable String id) {
         String u = currentUser.username().orElseThrow(() -> new UnauthorizedException("请先登录"));
         return postService.cloneTrip(id, u);
+    }
+
+    @PostMapping("/{id}/report")
+    public Map<String, Object> reportPost(@PathVariable String id, @RequestBody Map<String, Object> body) {
+        String u = currentUser.username().orElseThrow(() -> new UnauthorizedException("请先登录"));
+        if (reportService == null) {
+            throw new IllegalStateException("举报服务暂不可用");
+        }
+        String reason = body == null ? "" : String.valueOf(body.getOrDefault("reason", ""));
+        String detail = body == null || body.get("detail") == null ? "" : String.valueOf(body.get("detail"));
+        return reportService.reportPost(id, u, reason, detail);
+    }
+
+    @PostMapping("/comments/{commentId}/report")
+    public Map<String, Object> reportComment(@PathVariable String commentId, @RequestBody Map<String, Object> body) {
+        String u = currentUser.username().orElseThrow(() -> new UnauthorizedException("请先登录"));
+        if (reportService == null) {
+            throw new IllegalStateException("举报服务暂不可用");
+        }
+        String reason = body == null ? "" : String.valueOf(body.getOrDefault("reason", ""));
+        String detail = body == null || body.get("detail") == null ? "" : String.valueOf(body.get("detail"));
+        return reportService.reportComment(commentId, u, reason, detail);
     }
 }

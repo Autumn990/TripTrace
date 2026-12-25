@@ -61,7 +61,7 @@
 | 对话模型 | 通义千问 DashScope OpenAI 兼容端点（默认 `qwen3.8-flash`）· Ollama（默认 `qwen2.5:7b`） | — |
 | 向量模型 | `text-embedding-v3`（1024 维）· `nomic-embed-text`（768 维） | — |
 | 鉴权 | Spring Security + JJWT（HS256） | JJWT 0.12.6 |
-| 数据库 | PostgreSQL + pgvector（HNSW 索引、余弦距离）· Flyway 迁移（V1–V15） | PG 16 · Flyway 10.20.1 |
+| 数据库 | PostgreSQL + pgvector（HNSW 索引、余弦距离）· Flyway 迁移（V1–V18） | PG 16 · Flyway 10.20.1 |
 | 文档与导出 | Apache PDFBox（PDF 行程单）、Jsoup（网页正文抽取） | 3.0.4 / 1.18.3 |
 | 地图与外部服务 | Leaflet · 高德 Web 服务 · 高德 MCP Server（可选）· Wikimedia Commons | 1.9.4 |
 | 前端 | 原生 HTML5 / CSS3 Design Tokens / ES6+，Node 零依赖开发服务器（`/api`、`/share` 代理） | Node 18+ |
@@ -117,6 +117,15 @@ java -jar backend/target/ai-travel-planner-1.0.0.jar
 node frontend/dev-server.mjs         # 零依赖静态服务，/api 与 /share 代理到 8080
 ```
 
+### 6. 全栈容器化启动与 CI 检查
+
+```bash
+# 一键构建并启动 PostgreSQL + 后端 + 前端（含 Nginx SSE 反代与图片上传卷）
+docker compose --profile full up -d --build
+```
+
+CI 流水线（`.github/workflows/ci.yml`）会在每次推送与 PR 时自动运行 JDK 21 后端测试（`mvn -B -f backend/pom.xml test`）、全量前端语法检查与设计规范审计（`node frontend/design/audit.mjs`）。
+
 ---
 
 ## 目录结构
@@ -132,7 +141,7 @@ TripTrace/
 │   │   ├── repository/ dto/ model/ config/ exception/
 │   ├── src/main/resources/
 │   │   ├── application.yml    # 配置（敏感项全部走环境变量）
-│   │   ├── db/migration/      # Flyway V1–V15
+│   │   ├── db/migration/      # Flyway V1–V17
 │   │   ├── docs/seed/         # 内置城市攻略种子文档
 │   │   └── prompts/           # 系统提示词与修订/Agent 提示词
 │   └── src/test/java/         # CoreComplianceTest（10 项确定性单元测试）

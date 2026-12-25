@@ -12,7 +12,7 @@
 import http from "node:http";
 import https from "node:https";
 import { createReadStream, existsSync, statSync } from "node:fs";
-import { dirname, extname, normalize, resolve } from "node:path";
+import { dirname, extname, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const rootDir = dirname(fileURLToPath(import.meta.url));
@@ -76,10 +76,17 @@ function proxyToBackend(req, res) {
 }
 
 function serveStatic(req, res) {
-  const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+  let urlPath;
+  try {
+    urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+  } catch {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad Request");
+    return;
+  }
   const relPath = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
   const safePath = normalize(resolve(publicDir, relPath));
-  if (!safePath.startsWith(publicDir)) {
+  if (safePath !== publicDir && !safePath.startsWith(publicDir + sep)) {
     res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("Forbidden");
     return;

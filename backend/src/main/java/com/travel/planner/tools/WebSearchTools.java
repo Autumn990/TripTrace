@@ -169,25 +169,28 @@ public class WebSearchTools {
             if (imgUrl.isBlank()) {
                 return "暂未检索到「" + q + "」对应的公开风景图片。";
             }
-            // 3. 尝试下载并缓存到本地静态目录，确保前端加载稳定
-            String finalUrl = imgUrl;
+            // 3. 安全下载并缓存到本地静态目录（逐跳 SSRF 校验 + 5MB 流式限容 + 图片格式校验）
+            byte[] imgBytes;
             try {
-                HttpRequest imgReq = HttpRequest.newBuilder(URI.create(imgUrl))
-                        .header("User-Agent", USER_AGENT)
-                        .timeout(Duration.ofSeconds(6))
-                        .GET()
-                        .build();
-                HttpResponse<byte[]> imgResp = httpClient.send(imgReq, HttpResponse.BodyHandlers.ofByteArray());
-                if (imgResp.statusCode() >= 200 && imgResp.statusCode() < 300 && imgResp.body() != null && imgResp.body().length > 1024) {
-                    String hash = Integer.toHexString(q.hashCode());
-                    java.nio.file.Path dir = java.nio.file.Path.of("frontend", "public", "img", "poi");
-                    java.nio.file.Files.createDirectories(dir);
-                    java.nio.file.Path target = dir.resolve("scenic-" + hash + ".jpg");
-                    java.nio.file.Files.write(target, imgResp.body());
-                    finalUrl = "img/poi/scenic-" + hash + ".jpg";
+                imgBytes = TicketTools.downloadPublicImage(imgUrl, 5 * 1024 * 1024);
+            } catch (Exception e) {
+                return "检索「" + q + "」图片未通过安全或格式校验。";
+            }
+            String finalUrl;
+            try {
+                String hash = TicketTools.sha256Prefix16(q);
+                java.nio.file.Path dir = java.nio.file.Path.of("frontend", "public", "img", "poi");
+                java.nio.file.Files.createDirectories(dir);
+                try (var stream = java.nio.file.Files.list(dir)) {
+                    if (stream.count() >= 500) {
+                        return "暂未保存更多「" + q + "」本地风景缓存图片。";
+                    }
                 }
-            } catch (Exception ignored) {
-                // 下载失败时回退使用远程直链
+                java.nio.file.Path target = dir.resolve("scenic-" + hash + ".jpg");
+                java.nio.file.Files.write(target, imgBytes);
+                finalUrl = "img/poi/scenic-" + hash + ".jpg";
+            } catch (Exception e) {
+                return "缓存「" + q + "」风景图片失败：" + e.getMessage();
             }
             return "已获取「" + q + "」对应风景图，请在行程规划中直接嵌入：![" + q + "风景](" + finalUrl + ")";
         } catch (Exception e) {

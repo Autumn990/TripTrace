@@ -1,0 +1,16 @@
+{
+  "name": "游迹 · AI 旅行规划助手",
+  "short_name": "游迹 TripTrace",
+  "description": "智能行程规划、路线地图、行前清单与多人同行协作记账。",
+  "start_url": "/#/home",
+  "display": "standalone",
+  "background_color": "#F6F8F7",
+  "theme_color": "#0FA968",
+  "icons": [
+    {
+      "src": "img/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

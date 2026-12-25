@@ -14,6 +14,7 @@ App.state = {
   workspace: {
     draftId: null,
     sourceTripId: null,
+    sourceTripVersion: null,
     plan: null,
     diff: null,
     routeStats: null,
@@ -35,6 +36,9 @@ App.state = {
   serviceStatus: null,
   token: localStorage.getItem("travelToken") || sessionStorage.getItem("travelToken") || null,
   username: null,
+  role: "",
+  banned: false,
+  bannedUntil: "",
   nickname: "",
   displayName: "",
   avatarUrl: "",
@@ -52,6 +56,16 @@ App.esc = function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   }[c]));
+};
+
+/** 校验用户可控 URL 协议（阻断 javascript: / data:text/html / data:image/svg+xml）。 */
+App.safeUrl = function safeUrl(url, fallback = "") {
+  const s = String(url ?? "").trim();
+  if (!s) return fallback;
+  if (/^https?:\/\/[^\s<>"']+$/i.test(s)) return s;
+  if (/^(img\/|\/api\/|\/share\/)[a-zA-Z0-9._\-\/%?=&]+$/.test(s) && !s.includes("..")) return s;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(s)) return s;
+  return fallback;
 };
 
 /** 构造带 JWT 的请求头（登录态时附加 Authorization）。 */
@@ -181,6 +195,18 @@ App.api = {
     securityQuestion: (username) => App.getJSON("/api/auth/security-question?username=" + encodeURIComponent(username)),
     saveSecurityQuestion: (body) => App.postJSON("/api/auth/security-question", body),
     resetPassword: (body) => App.postJSON("/api/auth/reset-password", body),
+    changePassword: (body) => App.postJSON("/api/auth/change-password", body),
+    deleteAccount: (body) => App.postJSON("/api/auth/delete-account", body),
+  },
+  media: {
+    upload: (file) => {
+      const fd = new FormData();
+      fd.append("file", file);
+      return App.uploadFile("/api/media/upload", fd);
+    },
+  },
+  share: {
+    get: (token) => App.getJSON("/api/share/" + encodeURIComponent(token)),
   },
   trips: {
     generate: (body) => App.postJSON("/api/trips/generate", body),
@@ -194,6 +220,19 @@ App.api = {
     issueShare: (id) => App.postJSON(`/api/trips/${encodeURIComponent(id)}/share`, {}),
     revokeShare: (id) => App.delJSON(`/api/trips/${encodeURIComponent(id)}/share`),
     appendItem: (id, body) => App.postJSON(`/api/trips/${encodeURIComponent(id)}/items`, body),
+    optimizeRoute: (id, dayIndex = null) => App.postJSON(`/api/trips/${encodeURIComponent(id)}/optimize-route`, dayIndex ? { dayIndex } : {}),
+    checklist: {
+      list: (tripId) => App.getJSON(`/api/trips/${encodeURIComponent(tripId)}/checklist`),
+      add: (tripId, body) => App.postJSON(`/api/trips/${encodeURIComponent(tripId)}/checklist`, body),
+      update: (tripId, itemId, body) => App.patchJSON(`/api/trips/${encodeURIComponent(tripId)}/checklist/${encodeURIComponent(itemId)}`, body),
+      remove: (tripId, itemId) => App.delJSON(`/api/trips/${encodeURIComponent(tripId)}/checklist/${encodeURIComponent(itemId)}`),
+    },
+    collab: {
+      members: (tripId) => App.getJSON(`/api/trips/${encodeURIComponent(tripId)}/members`),
+      invite: (tripId) => App.postJSON(`/api/trips/${encodeURIComponent(tripId)}/invite`, {}),
+      join: (token) => App.postJSON(`/api/trips/join/${encodeURIComponent(token)}`, {}),
+      removeMember: (tripId, userId) => App.delJSON(`/api/trips/${encodeURIComponent(tripId)}/members/${encodeURIComponent(userId)}`),
+    },
     expenses: {
       list: (tripId) => App.getJSON(`/api/trips/${encodeURIComponent(tripId)}/expenses`),
       add: (tripId, body) => App.postJSON(`/api/trips/${encodeURIComponent(tripId)}/expenses`, body),
@@ -219,6 +258,7 @@ App.api = {
   workspace: {
     planStream: (body, onEvent, signal) => App.consumeSSE("/api/workspace/plan/stream", body, onEvent, signal),
     getDraft: (draftId) => App.getJSON("/api/workspace/draft/" + encodeURIComponent(draftId)),
+    getDraftByConversation: (conversationId) => App.getJSON("/api/workspace/draft-by-conversation/" + encodeURIComponent(conversationId)),
     fromTrip: (tripId) => App.postJSON("/api/workspace/from-trip/" + encodeURIComponent(tripId), {}),
     fromTemplate: (templateId) => App.postJSON("/api/workspace/from-template/" + encodeURIComponent(templateId), {}),
     fromPost: (postId) => App.postJSON("/api/workspace/from-post/" + encodeURIComponent(postId), {}),
@@ -267,6 +307,8 @@ App.api = {
     addComment: (id, body) => App.postJSON(`/api/posts/${encodeURIComponent(id)}/comments`, body),
     deleteComment: (commentId) => App.delJSON(`/api/posts/comments/${encodeURIComponent(commentId)}`),
     toggleCommentLike: (commentId) => App.postJSON(`/api/posts/comments/${encodeURIComponent(commentId)}/like`, {}),
+    report: (id, body) => App.postJSON(`/api/posts/${encodeURIComponent(id)}/report`, body),
+    reportComment: (commentId, body) => App.postJSON(`/api/posts/comments/${encodeURIComponent(commentId)}/report`, body),
     cloneTrip: (id) => App.postJSON(`/api/posts/${encodeURIComponent(id)}/clone-trip`, {}),
   },
   profile: {

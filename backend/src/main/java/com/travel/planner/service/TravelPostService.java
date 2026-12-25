@@ -13,18 +13,33 @@ import com.travel.planner.repository.TripRepository;
 import com.travel.planner.repository.UserRepository;
 import com.travel.planner.security.ForbiddenException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /** 旅行帖子与规划分享业务服务（发帖、编辑、删帖、点赞、复用他人的行程规划）。 */
 @Service
 public class TravelPostService {
 
+    private static final int MAX_POST_IMAGES = 9;
+    private static final int MAX_DATA_IMAGE_CHARS = 550_000;
+    private static final Pattern SAFE_DATA_IMAGE =
+            Pattern.compile("^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SAFE_LOCAL_IMG =
+            Pattern.compile("^img/[a-zA-Z0-9._/-]+$");
+    private static final Pattern SAFE_HTTP_URL =
+            Pattern.compile("^https?://[^\\s<>\"']+$", Pattern.CASE_INSENSITIVE);
+
     private final TravelPostRepository postRepository;
     private final TripRepository tripRepository;
     private final TripService tripService;
     private final UserRepository userRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ContentModerationService moderationService;
 
     public TravelPostService(TravelPostRepository postRepository,
                              TripRepository tripRepository,
@@ -107,6 +122,10 @@ public class TravelPostService {
         String tripId = trimToNull(req.tripId());
         TripPlan snapshot = resolveOwnedTripSnapshot(tripId, uid);
         String destination = normalizeDestination(req.destination(), snapshot);
+        List<String> validImages = validateImages(req.images());
+        if (moderationService != null) {
+            moderationService.assertNoHighRisk(req.title(), req.content());
+        }
 
         String id = postRepository.insert(
                 uid,
@@ -115,7 +134,7 @@ public class TravelPostService {
                 req.content().trim(),
                 tripId,
                 snapshot,
-                req.images(),
+                validImages,
                 visibility
         );
         return postRepository.findById(id, uid)
@@ -142,10 +161,14 @@ public class TravelPostService {
             snapshot = resolveOwnedTripSnapshot(newTripId, uid);
         }
         String destination = normalizeDestination(req.destination(), snapshot);
+        List<String> validImages = validateImages(req.images());
+        if (moderationService != null) {
+            moderationService.assertNoHighRisk(req.title(), req.content());
+        }
 
         boolean updated = postRepository.updateOwned(
-                id, uid, req.title().trim(), destination, req.content().trim(),
-                newTripId, snapshot, req.images(), visibility);
+                id, uid, req.title().trim(), destination, contentOrTrim(req.content()),
+                newTripId, snapshot, validImages, visibility);
         if (!updated) {
             throw new ForbiddenException("无权修改该帖子");
         }
@@ -205,6 +228,9 @@ public class TravelPostService {
         if (!"PUBLIC".equalsIgnoreCase(existing.visibility()) && !existing.isMine()) {
             throw new ForbiddenException("无权评论该私密帖子");
         }
+        if (moderationService != null) {
+            moderationService.assertNoHighRisk(req.content());
+        }
         return postRepository.insertComment(id, uid, req.content());
     }
 
@@ -214,13 +240,19 @@ public class TravelPostService {
         return postRepository.deleteCommentOwned(commentId, uid);
     }
 
-    /** 评论点赞 / 取消点赞。 */
+    /** 评论点赞 / 取消点赞（校验所属帖子可见性，禁止越权点赞私密帖评论）。 */
     public TravelPostRepository.LikeResult toggleCommentLike(String commentId, String username) {
         long uid = requireUserId(username);
+        TravelPostRepository.CommentPostAccess access = postRepository.findPostAccessByCommentId(commentId)
+                .orElseThrow(() -> new ResourceNotFoundException("评论不存在或已删除"));
+        if (!"PUBLIC".equalsIgnoreCase(access.visibility()) && access.authorId() != uid) {
+            throw new ForbiddenException("无权操作该私密帖子下的评论");
+        }
         return postRepository.toggleCommentLike(commentId, uid);
     }
 
     /** 一键将帖子附带的旅行规划复制到当前登录用户的「我的行程」。 */
+    @Transactional
     public TripService.TripResult cloneTrip(String id, String username) {
         long uid = requireUserId(username);
         TravelPostRepository.PostView post = postRepository.findById(id, uid)
@@ -231,8 +263,45 @@ public class TravelPostService {
         if (post.tripPlan() == null) {
             throw new IllegalArgumentException("该帖子未附带结构化旅行规划");
         }
+        TripService.TripResult result = tripService.saveOwnedCopy(post.tripPlan(), uid);
         postRepository.incrementCloneCount(id);
-        return tripService.saveOwnedCopy(post.tripPlan(), uid);
+        return result;
+    }
+
+    public static List<String> validateImages(List<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        if (raw.size() > MAX_POST_IMAGES) {
+            throw new IllegalArgumentException("最多上传 " + MAX_POST_IMAGES + " 张图片");
+        }
+        List<String> out = new ArrayList<>(raw.size());
+        for (String item : raw) {
+            if (item == null || item.isBlank()) continue;
+            String s = item.trim();
+            if (s.contains("..")) {
+                throw new IllegalArgumentException("图片路径格式不支持");
+            }
+            if (MediaStorageService.isSafeMediaUrl(s)) {
+                out.add(s);
+            } else if (SAFE_DATA_IMAGE.matcher(s).matches()) {
+                if (s.length() > MAX_DATA_IMAGE_CHARS) {
+                    throw new IllegalArgumentException("单张图片体积过大，请压缩后再上传");
+                }
+                out.add(s);
+            } else if (SAFE_LOCAL_IMG.matcher(s).matches()) {
+                out.add(s);
+            } else if (SAFE_HTTP_URL.matcher(s).matches() && s.length() <= 512) {
+                out.add(s);
+            } else {
+                throw new IllegalArgumentException("图片地址格式不支持");
+            }
+        }
+        return out;
+    }
+
+    private static String contentOrTrim(String s) {
+        return s == null ? "" : s.trim();
     }
 
     private TripPlan resolveOwnedTripSnapshot(String tripId, long uid) {

@@ -35,6 +35,13 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(errorBody("UNAUTHORIZED", msg, null));
     }
 
+    @ExceptionHandler(com.travel.planner.exception.ConcurrentTripUpdateException.class)
+    public ResponseEntity<Map<String, Object>> concurrentTripUpdate(
+            com.travel.planner.exception.ConcurrentTripUpdateException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(errorBody("CONCURRENT_UPDATE", e.getMessage(), null));
+    }
+
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<Map<String, Object>> notFound(ResourceNotFoundException e) {
         String msg = safeMessage(e.getMessage(), "目标资源不存在");
@@ -51,10 +58,17 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).body(errorBody("METHOD_NOT_ALLOWED", "不支持的请求方式", null));
     }
 
-    @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
-    public ResponseEntity<Map<String, Object>> badRequest(Exception e) {
-        String msg = safeMessage(e.getMessage(), "请求参数或状态不合法");
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Map<String, Object>> badRequest(IllegalArgumentException e) {
+        String msg = safeMessage(e.getMessage(), "请求参数不合法");
         return ResponseEntity.badRequest().body(errorBody("BAD_REQUEST", msg, null));
+    }
+
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<Map<String, Object>> illegalState(IllegalStateException e) {
+        log.error("服务状态异常", e);
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(errorBody("INTERNAL_ERROR", "服务状态异常，请稍后重试", null));
     }
 
     /** 资源属主校验失败或权限不足：403，固定文案不泄露资源是否存在。 */

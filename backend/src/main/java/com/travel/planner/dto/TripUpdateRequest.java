@@ -12,8 +12,12 @@ public record TripUpdateRequest(
         TripPlan plan,
         @Size(max = 200, message = "修改备注不能超过 200 个字符")
         String note,
-        Boolean recalculateBudget
+        Boolean recalculateBudget,
+        Integer expectedVersion
 ) {
+    public TripUpdateRequest(TripPlan plan, String note, Boolean recalculateBudget) {
+        this(plan, note, recalculateBudget, null);
+    }
     public boolean shouldRecalculateBudget() {
         return recalculateBudget == null || recalculateBudget;
     }

@@ -20,13 +20,25 @@ public class KnowledgeController {
 
     private final KnowledgeService knowledgeService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.travel.planner.service.AdminAuditService auditService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.travel.planner.security.CurrentUser currentUser;
+
     public KnowledgeController(KnowledgeService knowledgeService) {
         this.knowledgeService = knowledgeService;
     }
 
     @PostMapping("/upload")
     public Map<String, Object> upload(@RequestParam("file") MultipartFile file) throws Exception {
-        return knowledgeService.upload(file);
+        Map<String, Object> res = knowledgeService.upload(file);
+        if (auditService != null) {
+            String admin = currentUser != null ? currentUser.username().orElse("admin") : "admin";
+            auditService.record(admin, "KB_UPLOAD", "KNOWLEDGE",
+                    file == null ? "" : String.valueOf(file.getOriginalFilename()), null, res);
+        }
+        return res;
     }
 
     /** 合并文档清单与总切片数的标准概览契约。 */
@@ -43,6 +55,10 @@ public class KnowledgeController {
     @DeleteMapping("/documents")
     public Map<String, Object> deleteDocument(@RequestParam("source") String source) {
         int n = knowledgeService.deleteDocument(source);
+        if (auditService != null) {
+            String admin = currentUser != null ? currentUser.username().orElse("admin") : "admin";
+            auditService.record(admin, "KB_DELETE", "KNOWLEDGE", source, null, Map.of("chunks", n));
+        }
         return Map.of("deleted", true, "chunks", n);
     }
 

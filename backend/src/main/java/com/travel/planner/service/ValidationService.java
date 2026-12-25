@@ -113,7 +113,12 @@ public class ValidationService {
                                 }
                             }, exec))
                             .toList();
-                    CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+                    try {
+                        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+                                .get(6, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (Exception timeoutOrFail) {
+                        futures.forEach(f -> f.cancel(true));
+                    }
                 } catch (Exception ignored) {
                 }
             }
@@ -317,7 +322,7 @@ public class ValidationService {
     }
 
     /** 从人数文本（如 "2人" / "2大人1小孩" / "一家三口"）中解析总人数，默认 1。 */
-    int parseHeadcount(String travelers) {
+    public static int parseHeadcount(String travelers) {
         if (travelers == null || travelers.isBlank()) {
             return 1;
         }

@@ -73,6 +73,26 @@ public class AuthController {
         return Map.of("ok", true);
     }
 
+    /** 已登录用户修改密码（返回新令牌，旧令牌立即失效）。 */
+    @PostMapping("/change-password")
+    public AuthResponse changePassword(@RequestBody Map<String, String> body) {
+        String username = requireAuthenticatedUsername();
+        return authService.changePassword(
+                username,
+                body == null ? "" : body.get("oldPassword"),
+                body == null ? "" : body.get("newPassword"),
+                body == null ? "" : body.get("confirmPassword")
+        );
+    }
+
+    /** 已登录用户自助注销账号（管理员账号除外）。 */
+    @PostMapping("/delete-account")
+    public Map<String, Object> deleteAccount(@RequestBody Map<String, String> body) {
+        String username = requireAuthenticatedUsername();
+        authService.deleteAccount(username, body == null ? "" : body.get("password"));
+        return Map.of("ok", true);
+    }
+
     /** 当前登录用户信息（含密保配置状态）。 */
     @GetMapping("/me")
     public Map<String, Object> me() {
@@ -94,6 +114,7 @@ public class AuthController {
         out.put("avatarUrl", user != null && user.avatarUrl() != null ? user.avatarUrl() : "");
         out.put("signature", user != null && user.signature() != null ? user.signature() : "");
         out.put("bio", user != null && user.bio() != null ? user.bio() : "");
+        out.put("role", user != null && user.role() != null && !user.role().isBlank() ? user.role() : "USER");
         out.put("banned", authService.isUserBanned(username));
         out.put("bannedUntil", authService.getBannedUntil(username));
         return out;

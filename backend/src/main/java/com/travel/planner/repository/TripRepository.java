@@ -50,17 +50,18 @@ public class TripRepository {
                 truncateNullable(plan.title(), 255), json);
     }
 
-    /** 按 ID + owner 取行程（属主校验内嵌在 SQL，越权直接查不到）。 */
+    /** 按 ID + owner 或协作成员取行程（属主/成员校验内嵌在 SQL）。 */
     public Optional<TripPlan> findOwned(String id, long ownerId) {
-        return jdbc.query("SELECT plan_json FROM trip WHERE id = ? AND owner_id = ?",
-                (rs, n) -> fromJson(rs.getString(1)), id, ownerId).stream().findFirst();
+        return jdbc.query(
+                "SELECT plan_json FROM trip WHERE id = ? AND (owner_id = ? OR EXISTS (SELECT 1 FROM trip_member m WHERE m.trip_id = trip.id AND m.user_id = ?))",
+                (rs, n) -> fromJson(rs.getString(1)), id, ownerId, ownerId).stream().findFirst();
     }
 
-    /** 按 ID + owner 取完整行程元数据（含分享令牌与时间戳）。 */
+    /** 按 ID + owner 或协作成员取完整行程元数据（含分享令牌与时间戳）。 */
     public Optional<TripMeta> findMetaOwned(String id, long ownerId) {
         return jdbc.query(
                 "SELECT id, title, destination, days, share_token, plan_json, created_at, updated_at " +
-                        "FROM trip WHERE id = ? AND owner_id = ?",
+                        "FROM trip WHERE id = ? AND (owner_id = ? OR EXISTS (SELECT 1 FROM trip_member m WHERE m.trip_id = trip.id AND m.user_id = ?))",
                 (rs, n) -> new TripMeta(
                         rs.getString("id"),
                         rs.getString("title"),
@@ -70,13 +71,14 @@ public class TripRepository {
                         fromJson(rs.getString("plan_json")),
                         rs.getObject("created_at", OffsetDateTime.class),
                         rs.getObject("updated_at", OffsetDateTime.class)),
-                id, ownerId).stream().findFirst();
+                id, ownerId, ownerId).stream().findFirst();
     }
 
-    /** 在事务内对属主行程加行级排他锁（FOR UPDATE），串行化版本号递增与并发写入。 */
+    /** 在事务内对属主或协作成员行程加行级排他锁（FOR UPDATE），串行化版本号递增与并发写入。 */
     public Optional<TripPlan> lockOwnedForUpdate(String id, long ownerId) {
-        return jdbc.query("SELECT plan_json FROM trip WHERE id = ? AND owner_id = ? FOR UPDATE",
-                (rs, n) -> fromJson(rs.getString(1)), id, ownerId).stream().findFirst();
+        return jdbc.query(
+                "SELECT plan_json FROM trip WHERE id = ? AND (owner_id = ? OR EXISTS (SELECT 1 FROM trip_member m WHERE m.trip_id = trip.id AND m.user_id = ?)) FOR UPDATE",
+                (rs, n) -> fromJson(rs.getString(1)), id, ownerId, ownerId).stream().findFirst();
     }
 
     /** 只判断是否存在某行程（用于属主校验失败时区分 404/403）。 */
@@ -85,13 +87,15 @@ public class TripRepository {
         return n != null && n > 0;
     }
 
-    /** 统计用户行程总数（替代加载全表 JSON 算 size）。 */
+    /** 统计用户行程总数（含受邀协作行程）。 */
     public long countByOwner(long ownerId) {
-        Long n = jdbc.queryForObject("SELECT count(*) FROM trip WHERE owner_id = ?", Long.class, ownerId);
+        Long n = jdbc.queryForObject(
+                "SELECT count(*) FROM trip WHERE owner_id = ? OR EXISTS (SELECT 1 FROM trip_member m WHERE m.trip_id = trip.id AND m.user_id = ?)",
+                Long.class, ownerId, ownerId);
         return n == null ? 0L : n;
     }
 
-    /** 分页轻量摘要列表（不读取整包 plan_json，仅提取少量元数据供卡片展示）。 */
+    /** 分页轻量摘要列表（含受邀协作行程，不读取整包 plan_json）。 */
     public List<TripSummaryVO> listSummariesByOwner(long ownerId, int page, int size) {
         int offset = (Math.max(1, page) - 1) * Math.max(1, size);
         return jdbc.query(
@@ -101,7 +105,8 @@ public class TripRepository {
                         "CASE WHEN (plan_json->>'budgetEstimate') ~ '^-?[0-9]+(\\.[0-9]+)?$' " +
                         "     THEN (plan_json->>'budgetEstimate')::double precision ELSE NULL END AS budget_estimate, " +
                         "created_at, updated_at " +
-                        "FROM trip WHERE owner_id = ? ORDER BY updated_at DESC LIMIT ? OFFSET ?",
+                        "FROM trip WHERE owner_id = ? OR EXISTS (SELECT 1 FROM trip_member m WHERE m.trip_id = trip.id AND m.user_id = ?) " +
+                        "ORDER BY updated_at DESC LIMIT ? OFFSET ?",
                 (rs, n) -> {
                     Number budget = (Number) rs.getObject("budget_estimate");
                     return new TripSummaryVO(
@@ -115,7 +120,7 @@ public class TripRepository {
                             rs.getObject("created_at", OffsetDateTime.class),
                             rs.getObject("updated_at", OffsetDateTime.class));
                 },
-                ownerId, size, offset);
+                ownerId, ownerId, size, offset);
     }
 
     /** 兼容旧列表接口（增加 200 条上限保护）。 */

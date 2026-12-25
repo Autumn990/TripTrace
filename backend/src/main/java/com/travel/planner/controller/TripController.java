@@ -43,6 +43,9 @@ public class TripController {
     private final PdfExportService pdfExportService;
     private final IcsExportService icsExportService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.travel.planner.service.RouteOptimizationService routeOptimizationService;
+
     public TripController(TripService tripService,
                           PdfExportService pdfExportService,
                           IcsExportService icsExportService) {
@@ -93,6 +96,20 @@ public class TripController {
     @PostMapping("/api/trips/{id}/items")
     public TripDetailVO appendItem(@PathVariable String id, @Valid @RequestBody TripItemAppendRequest request) {
         return tripService.appendItemToDay(id, request);
+    }
+
+    /** 一键地理顺路重排（可选指定 dayIndex，默认重排全部天）。 */
+    @PostMapping("/api/trips/{id}/optimize-route")
+    public Map<String, Object> optimizeRoute(@PathVariable String id,
+                                             @RequestBody(required = false) Map<String, Object> body) {
+        if (routeOptimizationService == null) {
+            throw new IllegalStateException("顺路重排服务暂不可用");
+        }
+        Integer dayIndex = null;
+        if (body != null && body.get("dayIndex") instanceof Number n) {
+            dayIndex = n.intValue();
+        }
+        return routeOptimizationService.optimize(id, dayIndex);
     }
 
     /** 重命名我的行程（同步更新冗余列与 plan_json.title）。 */

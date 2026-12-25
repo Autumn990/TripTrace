@@ -31,8 +31,11 @@ public class JwtUtil {
     private static final Logger log = LoggerFactory.getLogger(JwtUtil.class);
     static final String DEFAULT_DEV_SECRET = "ai-travel-planner-dev-secret-change-me-2026";
 
-    /** 解析后的 JWT 身份载荷（用户名 + 角色）。 */
-    public record JwtPrincipal(String username, String role) {
+    /** 解析后的 JWT 身份载荷（用户名 + 角色 + 会话版本号）。 */
+    public record JwtPrincipal(String username, String role, int tokenVersion) {
+        public JwtPrincipal(String username, String role) {
+            this(username, role, 0);
+        }
     }
 
     private final SecretKey key;
@@ -73,20 +76,25 @@ public class JwtUtil {
         this.key = Keys.hmacShaKeyFor(bytes);
     }
 
-    /** 签发 token：subject=username，claim 携带 role。 */
+    /** 签发 token：subject=username，claim 携带 role 与 tv=0。 */
     public String generate(String username, String role) {
+        return generate(username, role, 0);
+    }
+
+    /** 签发 token：subject=username，claim 携带 role 与 tokenVersion（用于改密/封禁/降权吊销）。 */
+    public String generate(String username, String role, int tokenVersion) {
         Instant now = Instant.now();
         String normalizedRole = normalizeRole(role);
         return Jwts.builder()
                 .subject(username)
-                .claims(Map.of("role", normalizedRole))
+                .claims(Map.of("role", normalizedRole, "tv", tokenVersion))
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusMillis(expirationMs)))
                 .signWith(key)
                 .compact();
     }
 
-    /** 解析并校验 token，返回用户名与角色；签名无效 / 过期抛异常。 */
+    /** 解析并校验 token，返回用户名、角色与会话版本号；签名无效 / 过期抛异常。 */
     public JwtPrincipal parse(String token) {
         Claims claims = Jwts.parser()
                 .verifyWith(key)
@@ -95,7 +103,9 @@ public class JwtUtil {
                 .getPayload();
         String username = claims.getSubject();
         String role = normalizeRole(claims.get("role", String.class));
-        return new JwtPrincipal(username, role);
+        Object tvObj = claims.get("tv");
+        int tv = (tvObj instanceof Number n) ? n.intValue() : 0;
+        return new JwtPrincipal(username, role, tv);
     }
 
     /** 解析并校验 token，返回 username；签名无效 / 过期抛异常。 */

@@ -15,13 +15,13 @@ import com.travel.planner.security.ForbiddenException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /** 行程预算明细与每日消费记账服务（自动初始化老行程明细，增删改实时聚合 KPI 与分类占比）。 */
 @Service
@@ -30,7 +30,6 @@ public class TripExpenseService {
     private static final List<String> STANDARD_CATEGORIES = List.of(
             "住宿费用", "交通出行", "餐饮美食", "景点门票", "其他开销"
     );
-    private static final Pattern NUMBER_PATTERN = Pattern.compile("(\\d+)");
 
     private final TripExpenseRepository expenseRepository;
     private final TripRepository tripRepository;
@@ -51,9 +50,8 @@ public class TripExpenseService {
     public TripExpenseLedgerVO getLedger(String tripId) {
         long uid = requireUserId();
         TripPlan plan = loadOwnedPlan(tripId, uid);
-        if (!expenseRepository.isInitialized(tripId)) {
+        if (expenseRepository.claimInitialization(tripId)) {
             seedInitialExpensesIfNeeded(tripId, uid, plan);
-            expenseRepository.markInitialized(tripId);
         }
         return buildLedger(tripId, uid, plan);
     }
@@ -62,14 +60,14 @@ public class TripExpenseService {
     public TripExpenseLedgerVO addExpense(String tripId, TripExpenseRequest req) {
         long uid = requireUserId();
         TripPlan plan = loadOwnedPlan(tripId, uid);
-        if (!expenseRepository.isInitialized(tripId)) {
+        if (expenseRepository.claimInitialization(tripId)) {
             seedInitialExpensesIfNeeded(tripId, uid, plan);
-            expenseRepository.markInitialized(tripId);
         }
         int dayIdx = req.dayIndex() == null ? 1 : Math.max(1, req.dayIndex());
         String date = normalizeDate(req.expenseDate(), plan.startDate(), dayIdx);
         expenseRepository.insert(tripId, uid, dayIdx, date,
-                normalizeCategory(req.category()), req.title(), req.amount(), req.note());
+                normalizeCategory(req.category()), req.title(), money(req.amount()), req.note(),
+                req.payerName(), req.splitMembers());
         return buildLedger(tripId, uid, plan);
     }
 
@@ -82,7 +80,8 @@ public class TripExpenseService {
         int dayIdx = req.dayIndex() == null ? 1 : Math.max(1, req.dayIndex());
         String date = normalizeDate(req.expenseDate(), plan.startDate(), dayIdx);
         expenseRepository.updateOwned(tripId, expenseId, uid, dayIdx, date,
-                normalizeCategory(req.category()), req.title(), req.amount(), req.note());
+                normalizeCategory(req.category()), req.title(), money(req.amount()), req.note(),
+                req.payerName(), req.splitMembers());
         return buildLedger(tripId, uid, plan);
     }
 
@@ -155,39 +154,37 @@ public class TripExpenseService {
 
     private TripExpenseLedgerVO buildLedger(String tripId, long uid, TripPlan plan) {
         List<TripExpenseRepository.ExpenseRow> rows = expenseRepository.listByTrip(tripId, uid);
-        double total = rows.stream().mapToDouble(TripExpenseRepository.ExpenseRow::amount).sum();
-        total = Math.round(total * 100.0) / 100.0;
+        BigDecimal total = sumAmounts(rows);
+        double totalValue = total.doubleValue();
 
         int travelersCount = parseTravelersCount(plan.travelers());
-        double planned = resolvePlannedBudget(plan, total, travelersCount);
-        double perPerson = travelersCount > 0 ? Math.round((total / travelersCount) * 100.0) / 100.0 : total;
-        double remaining = Math.round((planned - total) * 100.0) / 100.0;
-        double usagePct = planned > 0 ? Math.round((total / planned) * 1000.0) / 10.0 : 0.0;
+        double planned = resolvePlannedBudget(plan, totalValue, travelersCount);
+        double perPerson = travelersCount > 0 ? Math.round((totalValue / travelersCount) * 100.0) / 100.0 : totalValue;
+        double remaining = Math.round((planned - totalValue) * 100.0) / 100.0;
+        double usagePct = planned > 0 ? Math.round((totalValue / planned) * 1000.0) / 10.0 : 0.0;
 
-        Map<String, Double> catTotals = new LinkedHashMap<>();
-        for (String cat : STANDARD_CATEGORIES) {
-            catTotals.put(cat, 0.0);
-        }
+        Map<String, BigDecimal> catTotals = new LinkedHashMap<>();
+        for (String cat : STANDARD_CATEGORIES) catTotals.put(cat, BigDecimal.ZERO);
         for (TripExpenseRepository.ExpenseRow row : rows) {
             String cat = normalizeCategory(row.category());
-            catTotals.put(cat, catTotals.getOrDefault(cat, 0.0) + row.amount());
+            catTotals.merge(cat, row.amount(), BigDecimal::add);
         }
 
-        final double denom = total;
+        final double denom = totalValue;
         List<CategoryStat> stats = catTotals.entrySet().stream()
-                .filter(e -> e.getValue() > 0 || !"其他开销".equals(e.getKey()))
+                .filter(e -> e.getValue().signum() > 0 || !"其他开销".equals(e.getKey()))
                 .map(e -> {
-                    double amt = Math.round(e.getValue() * 100.0) / 100.0;
-                    double pct = denom > 0 ? Math.round((amt / denom) * 1000.0) / 10.0 : 0.0;
+                    BigDecimal amt = e.getValue().setScale(2, RoundingMode.HALF_UP);
+                    double pct = denom > 0 ? Math.round((amt.doubleValue() / denom) * 1000.0) / 10.0 : 0.0;
                     return new CategoryStat(e.getKey(), amt, pct);
                 })
                 .toList();
 
         double corePct = denom > 0
-                ? Math.round(((catTotals.getOrDefault("住宿费用", 0.0) + catTotals.getOrDefault("交通出行", 0.0)) / denom) * 1000.0) / 10.0
+                ? Math.round(((catTotals.getOrDefault("住宿费用", BigDecimal.ZERO).add(catTotals.getOrDefault("交通出行", BigDecimal.ZERO)).doubleValue()) / denom) * 1000.0) / 10.0
                 : 0.0;
         String advice;
-        if (total == 0) {
+        if (total.signum() == 0) {
             advice = "暂无消费记录，点击右上角「+ 记一笔」即可随时记账并实时统计预算使用情况。";
         } else if (remaining < 0) {
             advice = "当前累计开支已超出计划预算 ¥" + Math.round(Math.abs(remaining)) + "，建议核对住宿与弹性消费项。";
@@ -201,11 +198,88 @@ public class TripExpenseService {
                 .map(r -> new ExpenseItemVO(
                         r.id(), r.tripId(), r.dayIndex(), r.expenseDate(),
                         normalizeCategory(r.category()), r.title(), r.amount(), r.note(),
-                        r.createdAt(), r.updatedAt()))
+                        r.createdAt(), r.updatedAt(), r.payerName(), r.splitMembers()))
                 .toList();
 
+        List<TripExpenseLedgerVO.SettlementVO> settlements = computeSettlements(rows);
+
         return new TripExpenseLedgerVO(tripId, planned, total, usagePct, perPerson, remaining,
-                travelersCount, advice, stats, items);
+                travelersCount, advice, stats, items, settlements);
+    }
+
+    /** 精确到分的 AA 最小转账结算算法：基于付款人与参与分摊人计算净应收/应付并贪心配平。 */
+    public static List<TripExpenseLedgerVO.SettlementVO> computeSettlements(List<TripExpenseRepository.ExpenseRow> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        Map<String, BigDecimal> balances = new LinkedHashMap<>();
+        boolean hasSplit = false;
+        for (TripExpenseRepository.ExpenseRow r : rows) {
+            if (r == null || r.amount() == null || r.amount().signum() <= 0) continue;
+            String payer = r.payerName() == null ? "" : r.payerName().trim();
+            String splitRaw = r.splitMembers() == null ? "" : r.splitMembers().trim();
+            if (payer.isEmpty() || splitRaw.isEmpty()) continue;
+            List<String> participants = java.util.Arrays.stream(splitRaw.split("[,，、;；\\s]+"))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .distinct()
+                    .toList();
+            if (participants.isEmpty()) continue;
+            if (participants.size() == 1 && participants.get(0).equals(payer)) continue;
+            hasSplit = true;
+
+            BigDecimal amount = r.amount().setScale(2, RoundingMode.HALF_UP);
+            balances.merge(payer, amount, BigDecimal::add);
+
+            long cents = amount.movePointRight(2).longValueExact();
+            long n = participants.size();
+            long base = cents / n;
+            long rem = cents % n;
+            for (int i = 0; i < participants.size(); i++) {
+                long shareCents = base + (i < rem ? 1 : 0);
+                BigDecimal share = BigDecimal.valueOf(shareCents).movePointLeft(2);
+                balances.merge(participants.get(i), share.negate(), BigDecimal::add);
+            }
+        }
+        if (!hasSplit) {
+            return List.of();
+        }
+
+        List<Map.Entry<String, BigDecimal>> debtors = new java.util.ArrayList<>();
+        List<Map.Entry<String, BigDecimal>> creditors = new java.util.ArrayList<>();
+        for (Map.Entry<String, BigDecimal> e : balances.entrySet()) {
+            int cmp = e.getValue().compareTo(BigDecimal.ZERO);
+            if (cmp < 0) debtors.add(new java.util.AbstractMap.SimpleEntry<>(e.getKey(), e.getValue().negate()));
+            else if (cmp > 0) creditors.add(new java.util.AbstractMap.SimpleEntry<>(e.getKey(), e.getValue()));
+        }
+        debtors.sort((a, b) -> b.getValue().compareTo(a.getValue()));
+        creditors.sort((a, b) -> b.getValue().compareTo(a.getValue()));
+
+        List<TripExpenseLedgerVO.SettlementVO> out = new java.util.ArrayList<>();
+        int i = 0, j = 0;
+        while (i < debtors.size() && j < creditors.size()) {
+            var d = debtors.get(i);
+            var c = creditors.get(j);
+            BigDecimal pay = d.getValue().min(c.getValue()).setScale(2, RoundingMode.HALF_UP);
+            if (pay.signum() > 0) {
+                out.add(new TripExpenseLedgerVO.SettlementVO(d.getKey(), c.getKey(), pay));
+            }
+            d.setValue(d.getValue().subtract(pay));
+            c.setValue(c.getValue().subtract(pay));
+            if (d.getValue().signum() <= 0) i++;
+            if (c.getValue().signum() <= 0) j++;
+        }
+        return out;
+    }
+
+    static BigDecimal sumAmounts(List<TripExpenseRepository.ExpenseRow> rows) {
+        return rows.stream().map(TripExpenseRepository.ExpenseRow::amount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal money(BigDecimal amount) {
+        if (amount == null || amount.signum() < 0) throw new IllegalArgumentException("消费金额不能为负数");
+        return amount.setScale(2, RoundingMode.HALF_UP);
     }
 
     private TripPlan loadOwnedPlan(String tripId, long uid) {
@@ -228,24 +302,14 @@ public class TripExpenseService {
             return Math.round(base);
         }
         if (plan.budgetEstimate() != null && plan.budgetEstimate() > 0) {
-            boolean perPerson = plan.budgetPerPerson() == null || plan.budgetPerPerson();
-            double base = perPerson ? plan.budgetEstimate() * travelersCount : plan.budgetEstimate();
-            return Math.round(base);
+            // budgetEstimate 按全队总预算语义定义，不得再次乘以人数
+            return Math.round(plan.budgetEstimate());
         }
         return currentTotal > 0 ? Math.round(currentTotal * 1.15) : 3000.0;
     }
 
     private static int parseTravelersCount(String travelers) {
-        if (travelers == null || travelers.isBlank()) return 2;
-        Matcher m = NUMBER_PATTERN.matcher(travelers);
-        int sum = 0;
-        while (m.find()) {
-            try {
-                sum += Integer.parseInt(m.group(1));
-            } catch (NumberFormatException ignored) {
-            }
-        }
-        return sum > 0 ? Math.min(20, sum) : 2;
+        return ValidationService.parseHeadcount(travelers);
     }
 
     private static String normalizeDate(String rawDate, String startDate, int dayIndex) {

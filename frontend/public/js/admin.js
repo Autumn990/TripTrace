@@ -15,10 +15,18 @@
     const res = await fetch(url, { ...opts, headers: authHeaders(opts.headers || {}) });
     if (!res.ok) {
       let msg = `请求失败（HTTP ${res.status}）`;
+      let code = "";
       try {
         const err = await res.json();
-        if (err?.message) msg = err.message;
+        if (err?.message || err?.error) msg = err.message || err.error;
+        if (err?.code) code = err.code;
       } catch {}
+      if (code === "SECURITY_QUESTION_REQUIRED" && typeof App.onSecurityRequired === "function") {
+        App.onSecurityRequired();
+      }
+      if (res.status === 401 && App.state?.token && typeof App.onUnauthorized === "function") {
+        App.onUnauthorized();
+      }
       throw new Error(msg);
     }
     const ct = res.headers.get("content-type") || "";
@@ -26,7 +34,7 @@
   }
 
   function isAdminUser() {
-    return !!(App.state?.token && (App.state.username === "admin" || App.state.role === "ADMIN"));
+    return !!(App.state?.token && (App.state.role === "ADMIN" || App.state.username === "admin"));
   }
 
   function setHeader(title, sub, actionsHtml = "") {
@@ -298,7 +306,7 @@
           <div class="card admin-kpi-card">
             <div class="admin-kpi-label">向量索引总切片数</div>
             <div class="admin-kpi-val num">${ov?.totalChunks ?? 0}</div>
-            <div class="admin-kpi-sub">由 pgvector 实时检索召回</div>
+            <div class="admin-kpi-sub">由向量检索库实时召回</div>
           </div>
         </div>
         <div class="card admin-panel">
@@ -384,51 +392,69 @@
   }
 
   async function renderCommunity() {
-    setHeader("AI 社区治理", "一键 AI 扫描全站帖子敏感词，支持快速隐藏、下架帖子、封禁违规作者与清理评论", `
+    setHeader("AI 社区治理", "浏览全站帖子与评论，点击「一键 AI 扫描」仅做只读风险标记，所有处置均由管理员确认", `
       <input id="adminAiCustomWords" class="input" type="text" value="${App.esc(aiAuditCustomWords)}" placeholder="追加自定义敏感词（逗号分隔）…" style="width:240px;height:36px">
       <button id="btnAdminAiScan" class="btn primary small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg> 一键 AI 扫描</button>
     `);
-    const runScan = async () => {
-      aiAuditCustomWords = ($("#adminAiCustomWords")?.value || "").trim();
-      const btn = $("#btnAdminAiScan");
-      if (btn) btn.disabled = true;
+    const renderCommunityView = (items, comments, scanSummary = null, reports = []) => {
       const host = $("#adminHost");
-      host.innerHTML = App.ui.skeletonCards(3);
-      try {
-        const [res, comments] = await Promise.all([
-          adminFetch("/api/admin/ai-audit/scan", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ customWords: aiAuditCustomWords }),
-          }),
-          adminFetch("/api/admin/comments"),
-        ]);
-        const items = res.items || [];
-        host.innerHTML = `
-          <div class="admin-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
-            <div class="card admin-kpi-card"><div class="admin-kpi-label">已扫描帖子</div><div class="admin-kpi-val num">${res.total ?? 0}</div><div class="admin-kpi-sub">覆盖全站社区内容</div></div>
-            <div class="card admin-kpi-card"><div class="admin-kpi-label">高风险帖子</div><div class="admin-kpi-val num danger-text">${res.highCount ?? 0}</div><div class="admin-kpi-sub">建议下架并封禁作者</div></div>
-            <div class="card admin-kpi-card"><div class="admin-kpi-label">疑似营销/中风险</div><div class="admin-kpi-val num">${res.mediumCount ?? 0}</div><div class="admin-kpi-sub">建议先设为隐藏</div></div>
-            <div class="card admin-kpi-card"><div class="admin-kpi-label">安全通过</div><div class="admin-kpi-val num">${res.safeCount ?? 0}</div><div class="admin-kpi-sub">未检出违规敏感词</div></div>
-          </div>
+      const reportsHtml = reports && reports.length ? `
           <div class="card admin-panel">
             <div class="admin-panel-head">
-              <h2 class="admin-panel-title">社区帖子 AI 风险扫描清单（<span id="adminPostCount" class="num">${items.length}</span>）</h2>
+              <h2 class="admin-panel-title">待处理用户举报队列（<span class="num">${reports.length}</span>）</h2>
+            </div>
+            <div class="admin-list">
+              ${reports.map((r) => `
+                <div class="admin-list-row">
+                  <div class="admin-row-info">
+                    <div class="admin-row-main">
+                      <span class="admin-badge-muted danger-text">${r.targetType === "POST" ? "举报帖子" : "举报评论"}</span>
+                      <span class="admin-row-title">${App.esc(r.reason || "")}</span>
+                      <span class="hint">举报人：@${App.esc(r.reporterUsername || "")}</span>
+                    </div>
+                    <div class="hint">${App.esc(String(r.targetPreview || r.targetId || "").slice(0, 120))}${r.detail ? ` · 备注：${App.esc(r.detail)}` : ""}</div>
+                  </div>
+                  <div class="admin-row-actions">
+                    <button class="btn small primary" type="button" data-rpt-handle="${App.esc(r.id)}" data-rpt-status="RESOLVED">标记已处理</button>
+                    <button class="btn small" type="button" data-rpt-handle="${App.esc(r.id)}" data-rpt-status="DISMISSED">驳回</button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          </div>` : "";
+      const kpiHtml = scanSummary ? `
+          <div class="admin-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+            <div class="card admin-kpi-card"><div class="admin-kpi-label">已扫描帖子</div><div class="admin-kpi-val num">${App.esc(scanSummary.total ?? 0)}</div><div class="admin-kpi-sub">只读扫描，未自动删除</div></div>
+            <div class="card admin-kpi-card"><div class="admin-kpi-label">高风险待核</div><div class="admin-kpi-val num danger-text">${App.esc(scanSummary.highCount ?? 0)}</div><div class="admin-kpi-sub">请人工核实后处置</div></div>
+            <div class="card admin-kpi-card"><div class="admin-kpi-label">中风险待核</div><div class="admin-kpi-val num">${App.esc(scanSummary.mediumCount ?? 0)}</div><div class="admin-kpi-sub">建议人工复核语境</div></div>
+            <div class="card admin-kpi-card"><div class="admin-kpi-label">安全通过</div><div class="admin-kpi-val num">${App.esc(scanSummary.safeCount ?? 0)}</div><div class="admin-kpi-sub">风险评论 ${App.esc(scanSummary.flaggedCommentCount ?? 0)} 条</div></div>
+          </div>` : "";
+      const flaggedCmtIds = new Set((scanSummary?.flaggedComments || []).map((c) => String(c.id)));
+      host.innerHTML = `${reportsHtml}${kpiHtml}
+          <div class="card admin-panel">
+            <div class="admin-panel-head">
+              <h2 class="admin-panel-title">${scanSummary ? "社区帖子风险扫描结果" : "社区帖子清单"}（<span id="adminPostCount" class="num">${items.length}</span>）</h2>
               <input id="adminPostSearch" class="input" type="search" placeholder="搜索帖子标题、目的地、作者…" style="width:240px">
             </div>
             <div class="admin-list" id="adminPostList">
               ${items.length ? items.map((it) => {
-                const badge = it.riskLevel === "HIGH"
-                  ? `<span class="admin-badge-muted danger-text">高风险</span>`
-                  : it.riskLevel === "MEDIUM"
-                    ? `<span class="admin-badge-muted">中风险</span>`
-                    : `<span class="admin-badge-accent">安全</span>`;
+                const badge = !it.riskLevel ? ""
+                  : it.riskLevel === "HIGH"
+                    ? `<span class="admin-badge-muted danger-text">高风险</span>`
+                    : it.riskLevel === "MEDIUM"
+                      ? `<span class="admin-badge-muted">中风险</span>`
+                      : `<span class="admin-badge-accent">安全</span>`;
                 const hitsHtml = (it.hitWords || []).map((w) => `<span class="fav-cat-pill danger-text">${App.esc(w)}</span>`).join("");
-                const canBan = it.authorUsername && it.authorUsername !== "admin";
+                const isTargetAdmin = String(it.authorRole || "").toUpperCase() === "ADMIN" || it.authorUsername === "admin";
+                const canBan = it.authorUsername && !isTargetAdmin;
                 const searchKey = `${it.title || ""} ${it.destination || ""} ${it.authorName || ""} ${it.authorUsername || ""}`.toLowerCase();
-                const rowImgs = Array.isArray(it.images) && it.images.length
+                const rawImgs = Array.isArray(it.images) && it.images.length
                   ? it.images.filter(Boolean)
                   : (App.covers.get("post", it.id) ? [App.covers.get("post", it.id)] : []);
+                const rowImgs = rawImgs.map((u) => (App.safeUrl ? App.safeUrl(u) : u)).filter(Boolean);
+                const hintLine = it.suggestion
+                  ? `作者：${App.esc(it.authorName)} (@${App.esc(it.authorUsername)}) · 审核提示：${App.esc(it.suggestion)}`
+                  : `作者：${App.esc(it.authorName)} (@${App.esc(it.authorUsername)}) · 点赞 ${App.esc(it.likesCount ?? 0)} · 复刻 ${App.esc(it.cloneCount ?? 0)}`;
                 return `
                   <div class="admin-list-row" data-post-search="${App.esc(searchKey)}">
                     <div class="admin-row-info">
@@ -439,7 +465,7 @@
                         <span class="admin-badge-muted">${it.visibility === "PUBLIC" ? "公开" : "已隐藏"}</span>
                         ${hitsHtml}
                       </div>
-                      <div class="hint">作者：${App.esc(it.authorName)} (@${App.esc(it.authorUsername)}) · AI 建议：${App.esc(it.suggestion)}</div>
+                      <div class="hint">${hintLine}</div>
                       ${rowImgs.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${rowImgs.slice(0, 9).map((src, idx) => `<img src="${App.esc(src)}" alt="配图 ${idx + 1}" style="width:48px;height:48px;object-fit:cover;border-radius:var(--radius-xs);border:1px solid var(--color-border)">`).join("")}</div>` : ""}
                     </div>
                     <div class="admin-row-actions">
@@ -453,7 +479,7 @@
                         : `<button class="btn small danger-text" type="button" data-ai-ban="${App.esc(it.authorUsername)}">封禁作者</button>`) : ""}
                     </div>
                   </div>`;
-              }).join("") : `<p class="hint">暂无帖子可扫描</p>`}
+              }).join("") : `<p class="hint">暂无帖子记录</p>`}
             </div>
           </div>
           <div class="card admin-panel">
@@ -465,6 +491,7 @@
                 <div class="admin-list-row">
                   <div class="admin-row-info">
                     <div class="admin-row-main">
+                      ${flaggedCmtIds.has(String(c.id)) ? `<span class="admin-badge-muted danger-text">命中敏感词</span>` : ""}
                       <span class="admin-row-title">${App.esc(c.authorName)}</span>
                       <span class="hint">评论于《${App.esc(c.postTitle)}》</span>
                     </div>
@@ -476,107 +503,158 @@
                 </div>
               `).join("") : `<p class="hint">暂无评论记录</p>`}
             </div>
+          </div>`;
+
+      host.querySelectorAll("[data-rpt-handle]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          b.disabled = true;
+          try {
+            await adminFetch(`/api/admin/reports/${encodeURIComponent(b.dataset.rptHandle)}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ status: b.dataset.rptStatus, handleNote: b.dataset.rptStatus === "RESOLVED" ? "已核实处理" : "未发现违规" }),
+            });
+            App.toast("举报状态已更新", "success");
+            loadList();
+          } catch (e) { App.toast(e.message, "error"); b.disabled = false; }
+        });
+      });
+
+      host.querySelectorAll("[data-ai-view]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const postItem = items.find((x) => String(x.id) === String(b.dataset.aiView));
+          if (!postItem) return;
+          let dlg = $("#adminPostDetailDialog");
+          if (!dlg) {
+            dlg = document.createElement("dialog");
+            dlg.id = "adminPostDetailDialog";
+            dlg.className = "post-lightbox";
+            dlg.style.width = "min(640px, 92vw)";
+            document.body.appendChild(dlg);
+            dlg.addEventListener("click", (ev) => { if (ev.target === dlg) dlg.close(); });
+          }
+          const imgs = (Array.isArray(postItem.images) ? postItem.images : [])
+            .map((u) => (App.safeUrl ? App.safeUrl(u) : u)).filter(Boolean);
+          dlg.innerHTML = `<div class="post-lightbox-head">
+            <strong style="font-size:var(--font-size-title3)">${App.esc(postItem.title)}</strong>
+            <button type="button" class="icon-btn" data-close-admin-post aria-label="关闭">×</button>
           </div>
-        `;
-        host.querySelectorAll("[data-ai-view]").forEach((b) => {
-          b.addEventListener("click", () => {
-            const postItem = items.find((x) => String(x.id) === String(b.dataset.aiView));
-            if (!postItem) return;
-            let dlg = $("#adminPostDetailDialog");
-            if (!dlg) {
-              dlg = document.createElement("dialog");
-              dlg.id = "adminPostDetailDialog";
-              dlg.className = "post-lightbox";
-              dlg.style.width = "min(640px, 92vw)";
-              document.body.appendChild(dlg);
-              dlg.addEventListener("click", (ev) => { if (ev.target === dlg) dlg.close(); });
-            }
-            const imgs = Array.isArray(postItem.images) ? postItem.images.filter(Boolean) : [];
-            dlg.innerHTML = `<div class="post-lightbox-head">
-              <strong style="font-size:var(--font-size-title3)">${App.esc(postItem.title)}</strong>
-              <button type="button" class="icon-btn" data-close-admin-post aria-label="关闭">×</button>
-            </div>
-            <div class="hint" style="margin-bottom:var(--space-3)">作者：${App.esc(postItem.authorName)} (@${App.esc(postItem.authorUsername)})${postItem.destination ? ` · ${App.esc(postItem.destination)}` : ""}</div>
-            ${imgs.length ? `<div class="post-gallery-thumbs" style="margin-bottom:var(--space-3)">${imgs.map((src, idx) => `<img src="${App.esc(src)}" alt="配图 ${idx + 1}" style="width:96px;height:72px;object-fit:cover;border-radius:var(--radius-xs);border:1px solid var(--color-border)">`).join("")}</div>` : ""}
-            <div style="max-height:48vh;overflow-y:auto;white-space:pre-wrap;line-height:1.6;font-size:var(--font-size-body)">${App.esc(postItem.content || "（无正文内容）")}</div>`;
-            dlg.querySelector("[data-close-admin-post]")?.addEventListener("click", () => dlg.close());
-            dlg.showModal();
-          });
+          <div class="hint" style="margin-bottom:var(--space-3)">作者：${App.esc(postItem.authorName)} (@${App.esc(postItem.authorUsername)})${postItem.destination ? ` · ${App.esc(postItem.destination)}` : ""}</div>
+          ${imgs.length ? `<div class="post-gallery-thumbs" style="margin-bottom:var(--space-3)">${imgs.map((src, idx) => `<img src="${App.esc(src)}" alt="配图 ${idx + 1}" style="width:96px;height:72px;object-fit:cover;border-radius:var(--radius-xs);border:1px solid var(--color-border)">`).join("")}</div>` : ""}
+          <div style="max-height:48vh;overflow-y:auto;white-space:pre-wrap;line-height:1.6;font-size:var(--font-size-body)">${App.esc(postItem.content || "（无正文内容）")}</div>`;
+          dlg.querySelector("[data-close-admin-post]")?.addEventListener("click", () => dlg.close());
+          dlg.showModal();
         });
-        host.querySelectorAll("[data-ai-hide]").forEach((b) => {
-          b.addEventListener("click", async () => {
-            b.disabled = true;
-            try {
-              await adminFetch(`/api/admin/posts/${encodeURIComponent(b.dataset.aiHide)}/hide`, { method: "PATCH" });
-              App.toast("帖子已隐藏（转为仅作者可见）", "success");
-              runScan();
-            } catch (e) { App.toast(e.message, "error"); b.disabled = false; }
-          });
+      });
+      host.querySelectorAll("[data-ai-hide]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          b.disabled = true;
+          try {
+            await adminFetch(`/api/admin/posts/${encodeURIComponent(b.dataset.aiHide)}/hide`, { method: "PATCH" });
+            App.toast("帖子已隐藏（转为仅作者可见）", "success");
+            loadList();
+          } catch (e) { App.toast(e.message, "error"); b.disabled = false; }
         });
-        host.querySelectorAll("[data-ai-restore]").forEach((b) => {
-          b.addEventListener("click", async () => {
-            b.disabled = true;
-            try {
-              await adminFetch(`/api/admin/posts/${encodeURIComponent(b.dataset.aiRestore)}/restore`, { method: "PATCH" });
-              App.toast("帖子已恢复公开展示", "success");
-              runScan();
-            } catch (e) { App.toast(e.message, "error"); b.disabled = false; }
-          });
+      });
+      host.querySelectorAll("[data-ai-restore]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          b.disabled = true;
+          try {
+            await adminFetch(`/api/admin/posts/${encodeURIComponent(b.dataset.aiRestore)}/restore`, { method: "PATCH" });
+            App.toast("帖子已恢复公开展示", "success");
+            loadList();
+          } catch (e) { App.toast(e.message, "error"); b.disabled = false; }
         });
-        host.querySelectorAll("[data-ai-del]").forEach((b) => {
-          b.addEventListener("click", async () => {
-            if (!window.confirm(`确认下架并删除帖子「${b.dataset.title}」吗？`)) return;
-            b.disabled = true;
-            try {
-              await adminFetch(`/api/admin/posts/${encodeURIComponent(b.dataset.aiDel)}`, { method: "DELETE" });
-              App.toast("帖子已下架删除", "success");
-              runScan();
-            } catch (e) { App.toast(e.message, "error"); b.disabled = false; }
-          });
+      });
+      host.querySelectorAll("[data-ai-del]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          if (!window.confirm(`确认下架并删除帖子「${b.dataset.title}」吗？`)) return;
+          b.disabled = true;
+          try {
+            await adminFetch(`/api/admin/posts/${encodeURIComponent(b.dataset.aiDel)}`, { method: "DELETE" });
+            App.toast("帖子已下架删除", "success");
+            loadList();
+          } catch (e) { App.toast(e.message, "error"); b.disabled = false; }
         });
-        host.querySelectorAll("[data-ai-ban]").forEach((b) => {
-          b.addEventListener("click", () => {
-            openBanDialog({ username: b.dataset.aiBan, onDone: runScan });
-          });
+      });
+      host.querySelectorAll("[data-ai-ban]").forEach((b) => {
+        b.addEventListener("click", () => {
+          openBanDialog({ username: b.dataset.aiBan, onDone: loadList });
         });
-        host.querySelectorAll("[data-ai-unban]").forEach((b) => {
-          b.addEventListener("click", async () => {
-            const uname = b.dataset.aiUnban;
-            if (!window.confirm(`确定要解除对「@${uname}」的封禁吗？`)) return;
-            b.disabled = true;
-            try {
-              await adminFetch("/api/admin/users/unban-by-username", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ username: uname }),
-              });
-              App.toast(`已解除「@${uname}」的封禁`, "success");
-              await runScan();
-            } catch (e) { App.toast(e.message, "error"); b.disabled = false; }
-          });
+      });
+      host.querySelectorAll("[data-ai-unban]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const uname = b.dataset.aiUnban;
+          if (!window.confirm(`确定要解除对「@${uname}」的封禁吗？`)) return;
+          b.disabled = true;
+          try {
+            await adminFetch("/api/admin/users/unban-by-username", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ username: uname }),
+            });
+            App.toast(`已解除「@${uname}」的封禁`, "success");
+            await loadList();
+          } catch (e) { App.toast(e.message, "error"); b.disabled = false; }
         });
-        $("#adminPostSearch")?.addEventListener("input", (e) => {
-          const kw = String(e.target.value || "").trim().toLowerCase();
-          let visible = 0;
-          host.querySelectorAll("[data-post-search]").forEach((row) => {
-            const match = !kw || (row.dataset.postSearch || "").includes(kw);
-            row.hidden = !match;
-            if (match) visible += 1;
-          });
-          const cnt = $("#adminPostCount");
-          if (cnt) cnt.textContent = String(visible);
+      });
+      $("#adminPostSearch")?.addEventListener("input", (e) => {
+        const kw = String(e.target.value || "").trim().toLowerCase();
+        let visible = 0;
+        host.querySelectorAll("[data-post-search]").forEach((row) => {
+          const match = !kw || (row.dataset.postSearch || "").includes(kw);
+          row.hidden = !match;
+          if (match) visible += 1;
         });
-        host.querySelectorAll("[data-del-comment]").forEach((b) => {
-          b.addEventListener("click", async () => {
-            if (!window.confirm("确认删除该条评论吗？")) return;
-            b.disabled = true;
-            try {
-              await adminFetch(`/api/admin/comments/${encodeURIComponent(b.dataset.delComment)}`, { method: "DELETE" });
-              App.toast("评论已删除", "success");
-              runScan();
-            } catch (e) { App.toast(e.message, "error"); b.disabled = false; }
-          });
+        const cnt = $("#adminPostCount");
+        if (cnt) cnt.textContent = String(visible);
+      });
+      host.querySelectorAll("[data-del-comment]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          if (!window.confirm("确认删除该条评论吗？")) return;
+          b.disabled = true;
+          try {
+            await adminFetch(`/api/admin/comments/${encodeURIComponent(b.dataset.delComment)}`, { method: "DELETE" });
+            App.toast("评论已删除", "success");
+            loadList();
+          } catch (e) { App.toast(e.message, "error"); b.disabled = false; }
         });
+      });
+    };
+
+    const loadList = async () => {
+      const host = $("#adminHost");
+      host.innerHTML = App.ui.skeletonCards(3);
+      try {
+        const [posts, comments, reports] = await Promise.all([
+          adminFetch("/api/admin/posts"),
+          adminFetch("/api/admin/comments"),
+          adminFetch("/api/admin/reports?status=PENDING").catch(() => []),
+        ]);
+        renderCommunityView(posts || [], comments || [], null, reports || []);
+      } catch (e) {
+        renderError(host, e.message, loadList);
+      }
+    };
+
+    const runScan = async () => {
+      aiAuditCustomWords = ($("#adminAiCustomWords")?.value || "").trim();
+      const btn = $("#btnAdminAiScan");
+      if (btn) btn.disabled = true;
+      const host = $("#adminHost");
+      host.innerHTML = App.ui.skeletonCards(3);
+      try {
+        const [res, comments, reports] = await Promise.all([
+          adminFetch("/api/admin/ai-audit/scan", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ customWords: aiAuditCustomWords }),
+          }),
+          adminFetch("/api/admin/comments"),
+          adminFetch("/api/admin/reports?status=PENDING").catch(() => []),
+        ]);
+        renderCommunityView(res.items || [], comments || [], res, reports || []);
+        App.toast(`只读扫描完成：高风险 ${res.highCount ?? 0} 条，中风险 ${res.mediumCount ?? 0} 条，请人工复核`, "success");
       } catch (e) {
         renderError(host, e.message, runScan);
       } finally {
@@ -585,7 +663,7 @@
     };
     $("#btnAdminAiScan")?.addEventListener("click", runScan);
     $("#adminAiCustomWords")?.addEventListener("keydown", (e) => { if (e.key === "Enter") runScan(); });
-    runScan();
+    loadList();
   }
 
   /* ---------- 5. 用户台账（含限时/永久封禁与解封） ---------- */
@@ -662,6 +740,85 @@
     }
   }
 
+  /* ---------- 6. 双模型对比评测看板 ---------- */
+  async function renderEval() {
+    setHeader("模型评测", "对比云端与本地模型生成的行程结构化合格率、平均耗时与风险项", `
+      <select id="adminEvalModel" class="input" style="width:140px;height:36px">
+        <option value="ollama">ollama</option>
+        <option value="qwen">qwen</option>
+      </select>
+      <button id="btnAdminEvalRun" class="btn primary small" type="button">运行评测</button>
+    `);
+    const host = $("#adminHost");
+    const loadSummary = async () => {
+      host.innerHTML = App.ui.skeletonCards(2);
+      try {
+        const rows = await adminFetch("/api/eval/summary");
+        host.innerHTML = `<div class="card admin-panel">
+          <div class="admin-panel-head"><h2 class="admin-panel-title">历史评测汇总</h2></div>
+          <div class="admin-list">
+            ${(rows && rows.length) ? rows.map((r) => `
+              <div class="admin-list-row">
+                <div class="admin-row-info">
+                  <div class="admin-row-main">
+                    <span class="admin-row-title">${App.esc(r.model || r.model_name || "unknown")}</span>
+                    <span class="fav-cat-pill num">样本 ${App.esc(r.runs ?? r.count ?? r.total ?? 0)} 条</span>
+                  </div>
+                  <div class="hint num">${App.esc(JSON.stringify(r))}</div>
+                </div>
+              </div>
+            `).join("") : `<p class="hint">暂无评测记录，点击右上角「运行评测」启动（评测不会写入真实用户行程表）。</p>`}
+          </div>
+        </div>`;
+      } catch (e) {
+        renderError(host, e.message, loadSummary);
+      }
+    };
+    $("#btnAdminEvalRun")?.addEventListener("click", async () => {
+      const btn = $("#btnAdminEvalRun");
+      const model = $("#adminEvalModel")?.value || "ollama";
+      if (btn) btn.disabled = true;
+      try {
+        await adminFetch(`/api/eval/run?model=${encodeURIComponent(model)}`, { method: "POST" });
+        App.toast(`已完成模型 ${model} 的评测`, "success");
+        loadSummary();
+      } catch (e) { App.toast("评测失败：" + e.message, "error"); }
+      finally { if (btn) btn.disabled = false; }
+    });
+    loadSummary();
+  }
+
+  /* ---------- 7. 管理员审计日志 ---------- */
+  async function renderAuditLogs() {
+    setHeader("审计日志", "完整追踪后台内容治理、账号封禁、目的地上下架与知识库变更记录",
+      `<button id="btnAdminAuditRefresh" class="btn small" type="button">刷新流水</button>`);
+    $("#btnAdminAuditRefresh")?.addEventListener("click", renderAuditLogs);
+    const host = $("#adminHost");
+    host.innerHTML = App.ui.skeletonCards(2);
+    try {
+      const logs = await adminFetch("/api/admin/audit-logs?limit=120");
+      host.innerHTML = `<div class="card admin-panel">
+        <div class="admin-panel-head"><h2 class="admin-panel-title">最近操作记录（<span class="num">${(logs || []).length}</span>）</h2></div>
+        <div class="admin-list">
+          ${(logs && logs.length) ? logs.map((l) => `
+            <div class="admin-list-row">
+              <div class="admin-row-info">
+                <div class="admin-row-main">
+                  <span class="admin-badge-accent">${App.esc(l.action || "")}</span>
+                  <span class="admin-row-title">@${App.esc(l.adminUsername || "admin")}</span>
+                  <span class="fav-cat-pill">${App.esc(l.targetType || "")} · ${App.esc(l.targetId || "")}</span>
+                </div>
+                <div class="hint num">${App.esc(l.createdAt ? String(l.createdAt).replace("T", " ").slice(0, 19) : "")}${l.reason ? ` · 原因：${App.esc(l.reason)}` : ""}</div>
+              </div>
+            </div>
+          `).join("") : `<p class="hint">暂无审计操作记录</p>`}
+        </div>
+      </div>`;
+    } catch (e) {
+      renderError(host, e.message, renderAuditLogs);
+    }
+  }
+
   /* ---------- 入口路由与弹窗绑定 ---------- */
   function enter(tab) {
     if (App.state?.token && !App.state?.username) {
@@ -674,12 +831,14 @@
       return;
     }
     const key = tab === "ai-audit" ? "community"
-      : (["overview", "destinations", "knowledge", "community", "users"].includes(tab) ? tab : "overview");
+      : (["overview", "destinations", "knowledge", "community", "users", "eval", "audit"].includes(tab) ? tab : "overview");
     if (key === "overview") renderOverview();
     else if (key === "destinations") renderDestinations();
     else if (key === "knowledge") renderKnowledge();
     else if (key === "community") renderCommunity();
     else if (key === "users") renderUsers();
+    else if (key === "eval") renderEval();
+    else if (key === "audit") renderAuditLogs();
   }
 
   function bindDialogs() {
@@ -721,15 +880,16 @@
     $("#btnAdminAddDestCloseX")?.addEventListener("click", () => $("#adminAddDestDialog")?.close());
     $("#btnAdminAddDestCancel")?.addEventListener("click", () => $("#adminAddDestDialog")?.close());
     $("#btnAdUploadCover")?.addEventListener("click", () => $("#adCoverInput")?.click());
-    $("#adCoverInput")?.addEventListener("change", (e) => {
+    $("#adCoverInput")?.addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        if ($("#adCoverPreview")) $("#adCoverPreview").src = String(reader.result || "");
+      try {
+        const url = await uploadMediaImage(file);
+        if ($("#adCoverPreview")) $("#adCoverPreview").src = String(url || "");
         if ($("#adCoverPreviewWrap")) $("#adCoverPreviewWrap").hidden = false;
-      };
-      reader.readAsDataURL(file);
+      } catch (err) {
+        App.toast("封面上传失败：" + err.message, "error");
+      }
     });
     $("#btnAdRemoveCover")?.addEventListener("click", () => {
       if ($("#adCoverInput")) $("#adCoverInput").value = "";
@@ -759,7 +919,7 @@
             subtitle: ($("#adSubtitle")?.value || "").trim(),
           }),
         });
-        if (uploadedCover) App.covers.set("dest", cityCode, uploadedCover);
+        if (uploadedCover && uploadedCover.startsWith("data:")) App.covers.set("dest", cityCode, uploadedCover);
         $("#adminAddDestDialog")?.close();
         App.toast(`已上架热门城市「${name}」`, "success");
         renderDestinations();

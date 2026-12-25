@@ -36,7 +36,17 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             try {
                 String token = header.substring(7).trim();
                 JwtUtil.JwtPrincipal principal = jwt.parse(token);
-                if (authService == null || authService.isSessionActive(principal.username(), token)) {
+                boolean sessionOk = authService == null
+                        || (authService.isSessionActive(principal.username(), token)
+                        && authService.isTokenVersionValid(principal.username(), principal.tokenVersion()));
+                if (sessionOk) {
+                    String effectiveRole = authService == null
+                            ? principal.role()
+                            : authService.resolveEffectiveRole(principal.username(), principal.role());
+                    if (effectiveRole == null) {
+                        chain.doFilter(request, response);
+                        return;
+                    }
                     String method = request.getMethod();
                     String uri = request.getRequestURI();
                     boolean isWriteMethod = !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method) && !"OPTIONS".equalsIgnoreCase(method);
@@ -47,7 +57,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                         return;
                     }
                     var auth = new UsernamePasswordAuthenticationToken(principal.username(), null,
-                            List.of(new SimpleGrantedAuthority("ROLE_" + principal.role())));
+                            List.of(new SimpleGrantedAuthority("ROLE_" + effectiveRole)));
                     SecurityContextHolder.getContext().setAuthentication(auth);
                 }
             } catch (Exception ignored) {

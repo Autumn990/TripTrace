@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -54,6 +55,20 @@ public class TripStore {
     public synchronized void remove(String id) {
         if (id != null) {
             store.remove(id);
+        }
+    }
+
+
+    /** 原子消费游客行程，避免并发认领请求同时获得同一份行程。 */
+    public synchronized Optional<TripPlan> take(String id) {
+        if (id == null) return Optional.empty();
+        return Optional.ofNullable(store.remove(id));
+    }
+
+    /** 数据库事务失败时恢复被消费的游客行程；不覆盖并发新建的同 ID 项。 */
+    public synchronized void restore(String id, TripPlan plan) {
+        if (id != null && plan != null && !store.containsKey(id)) {
+            store.put(id, plan);
         }
     }
 

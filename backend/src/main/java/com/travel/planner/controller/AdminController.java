@@ -3,13 +3,17 @@ package com.travel.planner.controller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.travel.planner.dto.DestinationDetailVO;
 import com.travel.planner.dto.DestinationHotVO;
+import com.travel.planner.exception.ResourceNotFoundException;
 import com.travel.planner.model.AppUser;
+import com.travel.planner.repository.TravelPostRepository;
 import com.travel.planner.repository.UserRepository;
+import com.travel.planner.security.AuthService;
 import com.travel.planner.security.CurrentUser;
 import com.travel.planner.security.ForbiddenException;
 import com.travel.planner.service.DestinationService;
 import com.travel.planner.service.KnowledgeService;
 import jakarta.annotation.PostConstruct;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -18,11 +22,15 @@ import org.springframework.web.bind.annotation.*;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /** 管理员后台接口：RBAC 校验 + 运营总览 + 热门推荐运营 + 社区治理 + 用户台账。 */
 @RestController
 @RequestMapping("/api/admin")
 public class AdminController {
+
+    private static final Pattern SAFE_COVER_LOCAL = Pattern.compile("^img/[a-zA-Z0-9._/-]+$");
+    private static final Pattern SAFE_COVER_HTTP = Pattern.compile("^https?://[^\\s<>\"']+$", Pattern.CASE_INSENSITIVE);
 
     private final JdbcTemplate jdbc;
     private final CurrentUser currentUser;
@@ -30,6 +38,21 @@ public class AdminController {
     private final DestinationService destinationService;
     private final KnowledgeService knowledgeService;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private AuthService authService;
+
+    @Autowired(required = false)
+    private com.travel.planner.service.AdminAuditService auditService;
+
+    @Autowired(required = false)
+    private com.travel.planner.service.ContentReportService reportService;
+
+    @Autowired(required = false)
+    private com.travel.planner.service.ContentModerationService moderationService;
+
+    @org.springframework.beans.factory.annotation.Value("${travel.admin.bootstrap-password:}")
+    private String bootstrapPassword = "";
 
     public AdminController(
             JdbcTemplate jdbc,
@@ -50,13 +73,12 @@ public class AdminController {
     @PostConstruct
     public void initAdminAndDestinations() {
         try {
-            if (userRepository.findByUsername("admin").isEmpty()) {
+            if (bootstrapPassword != null && !bootstrapPassword.isBlank()
+                    && userRepository.findByUsername("admin").isEmpty()) {
                 jdbc.update(
                         "INSERT INTO app_user (username, password_hash, role, nickname) VALUES (?, ?, 'ADMIN', '系统管理员') ON CONFLICT (username) DO NOTHING",
-                        "admin", new BCryptPasswordEncoder().encode("admin1234")
+                        "admin", new BCryptPasswordEncoder().encode(bootstrapPassword)
                 );
-            } else {
-                jdbc.update("UPDATE app_user SET role = 'ADMIN' WHERE username = 'admin'");
             }
             Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM destinations", Integer.class);
             if (count != null && count == 0) {
@@ -64,8 +86,11 @@ public class AdminController {
                     DestinationDetailVO detail = destinationService.getCityDetail(hot.cityCode());
                     String json = objectMapper.writeValueAsString(detail);
                     jdbc.update(
-                            "INSERT INTO destinations (city_code, name, region, subtitle, cover_url, recommended_days, budget_per_person, detail_json, heat_score, is_pinned, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, TRUE) ON CONFLICT (city_code) DO NOTHING",
-                            hot.cityCode(), hot.name(), hot.region(), hot.subtitle(), hot.coverUrl(),
+                            "INSERT INTO destinations (city_code, name, region, tag, card_days, subtitle, cover_url, recommended_days, budget_per_person, detail_json, heat_score, is_pinned, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, TRUE) ON CONFLICT (city_code) DO NOTHING",
+                            hot.cityCode(), hot.name(), hot.region(),
+                            hot.tag() == null || hot.tag().isBlank() ? "热门城市" : hot.tag(),
+                            hot.days() > 0 ? hot.days() : 3,
+                            hot.subtitle(), hot.coverUrl(),
                             hot.recommendedDays(), hot.budgetPerPerson(), json, 100
                     );
                 }
@@ -123,7 +148,7 @@ public class AdminController {
     public List<Map<String, Object>> listDestinations() {
         requireAdmin();
         return jdbc.queryForList(
-                "SELECT city_code AS \"cityCode\", name, region, subtitle, cover_url AS \"coverUrl\", recommended_days AS \"recommendedDays\", budget_per_person AS \"budgetPerPerson\", heat_score AS \"heatScore\", is_pinned AS \"isPinned\", is_active AS \"isActive\" FROM destinations ORDER BY is_pinned DESC, heat_score DESC, name ASC"
+                "SELECT city_code AS \"cityCode\", name, region, COALESCE(NULLIF(tag, ''), '热门城市') AS tag, COALESCE(card_days, 3) AS \"cardDays\", subtitle, cover_url AS \"coverUrl\", recommended_days AS \"recommendedDays\", budget_per_person AS \"budgetPerPerson\", heat_score AS \"heatScore\", is_pinned AS \"isPinned\", is_active AS \"isActive\" FROM destinations ORDER BY is_pinned DESC, heat_score DESC, name ASC"
         );
     }
 
@@ -138,10 +163,18 @@ public class AdminController {
         }
         String region = String.valueOf(body.getOrDefault("region", "国内")).trim();
         if (region.isEmpty()) region = "国内";
+        String tag = String.valueOf(body.getOrDefault("tag", "自然风光")).trim();
+        if (tag.isEmpty()) tag = "热门城市";
         String subtitle = String.valueOf(body.getOrDefault("subtitle", name + "热门城市漫游推荐")).trim();
-        String coverUrl = String.valueOf(body.getOrDefault("coverUrl", "img/banner-hero.jpg")).trim();
-        if (coverUrl.isEmpty()) coverUrl = "img/banner-hero.jpg";
+        String coverUrl = sanitizeCoverUrl(String.valueOf(body.getOrDefault("coverUrl", "img/banner-hero.jpg")).trim());
         String recommendedDays = String.valueOf(body.getOrDefault("recommendedDays", "3-4天")).trim();
+        int cardDays = 3;
+        try {
+            if (body.get("cardDays") != null) {
+                cardDays = Math.max(1, Math.min(15, Integer.parseInt(String.valueOf(body.get("cardDays")))));
+            }
+        } catch (NumberFormatException ignored) {
+        }
         int budget = 2000;
         try {
             if (body.get("budgetPerPerson") != null) {
@@ -150,23 +183,24 @@ public class AdminController {
         } catch (NumberFormatException ignored) {
         }
         DestinationDetailVO detail = new DestinationDetailVO(
-                cityCode, name, name + " · 精选旅行灵感", subtitle, "热门城市", coverUrl,
+                cityCode, name, name + " · 精选旅行灵感", subtitle, tag, coverUrl,
                 "四季皆宜", recommendedDays, budget, List.of(), List.of()
         );
         try {
             String json = objectMapper.writeValueAsString(detail);
             jdbc.update(
-                    "INSERT INTO destinations (city_code, name, region, subtitle, cover_url, recommended_days, budget_per_person, detail_json, heat_score, is_pinned, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 80, FALSE, TRUE) " +
-                    "ON CONFLICT (city_code) DO UPDATE SET name = EXCLUDED.name, region = EXCLUDED.region, subtitle = EXCLUDED.subtitle, cover_url = EXCLUDED.cover_url, recommended_days = EXCLUDED.recommended_days, budget_per_person = EXCLUDED.budget_per_person, detail_json = EXCLUDED.detail_json, updated_at = NOW()",
-                    cityCode, name, region, subtitle, coverUrl, recommendedDays, budget, json
+                    "INSERT INTO destinations (city_code, name, region, tag, card_days, subtitle, cover_url, recommended_days, budget_per_person, detail_json, heat_score, is_pinned, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 80, FALSE, TRUE) " +
+                    "ON CONFLICT (city_code) DO UPDATE SET name = EXCLUDED.name, region = EXCLUDED.region, tag = EXCLUDED.tag, card_days = EXCLUDED.card_days, subtitle = EXCLUDED.subtitle, cover_url = EXCLUDED.cover_url, recommended_days = EXCLUDED.recommended_days, budget_per_person = EXCLUDED.budget_per_person, detail_json = EXCLUDED.detail_json, updated_at = NOW()",
+                    cityCode, name, region, tag, cardDays, subtitle, coverUrl, recommendedDays, budget, json
             );
+            recordAudit("DEST_UPSERT", "DESTINATION", cityCode, null, Map.of("name", name, "region", region));
             return Map.of("ok", true, "cityCode", cityCode, "name", name);
         } catch (Exception e) {
-            throw new IllegalStateException("保存城市失败：" + e.getMessage());
+            throw new IllegalStateException("保存城市失败，请检查参数后重试");
         }
     }
 
-    /** 编辑 / 置顶 / 上下架热门目的地。 */
+    /** 编辑 / 置顶 / 上下架热门目的地（同步更新 detail_json）。 */
     @PatchMapping("/destinations/{cityCode}")
     public Map<String, Object> updateDestination(@PathVariable String cityCode, @RequestBody Map<String, Object> body) {
         requireAdmin();
@@ -178,18 +212,66 @@ public class AdminController {
             jdbc.update("UPDATE destinations SET is_active = ?, updated_at = NOW() WHERE city_code = ?",
                     Boolean.TRUE.equals(body.get("isActive")), cityCode);
         }
+        String nextSubtitle = null;
         if (body.containsKey("subtitle") && body.get("subtitle") != null) {
+            nextSubtitle = String.valueOf(body.get("subtitle")).trim();
             jdbc.update("UPDATE destinations SET subtitle = ?, updated_at = NOW() WHERE city_code = ?",
-                    String.valueOf(body.get("subtitle")).trim(), cityCode);
+                    nextSubtitle, cityCode);
         }
+        String nextTag = null;
+        if (body.containsKey("tag") && body.get("tag") != null) {
+            nextTag = String.valueOf(body.get("tag")).trim();
+            if (!nextTag.isEmpty()) {
+                jdbc.update("UPDATE destinations SET tag = ?, updated_at = NOW() WHERE city_code = ?",
+                        nextTag, cityCode);
+            }
+        }
+        Integer nextBudget = null;
         if (body.containsKey("budgetPerPerson") && body.get("budgetPerPerson") != null) {
             try {
-                int b = Math.max(100, Integer.parseInt(String.valueOf(body.get("budgetPerPerson"))));
-                jdbc.update("UPDATE destinations SET budget_per_person = ?, updated_at = NOW() WHERE city_code = ?", b, cityCode);
+                nextBudget = Math.max(100, Integer.parseInt(String.valueOf(body.get("budgetPerPerson"))));
+                jdbc.update("UPDATE destinations SET budget_per_person = ?, updated_at = NOW() WHERE city_code = ?",
+                        nextBudget, cityCode);
             } catch (NumberFormatException ignored) {
             }
         }
+        if (nextSubtitle != null || nextTag != null || nextBudget != null) {
+            syncDestinationDetailJson(cityCode, nextSubtitle, nextTag, nextBudget);
+        }
+        recordAudit("DEST_UPDATE", "DESTINATION", cityCode, null, body);
         return Map.of("ok", true, "cityCode", cityCode);
+    }
+
+    private void syncDestinationDetailJson(String cityCode, String subtitle, String tag, Integer budget) {
+        try {
+            List<String> rows = jdbc.query(
+                    "SELECT detail_json FROM destinations WHERE city_code = ?",
+                    (rs, i) -> rs.getString("detail_json"),
+                    cityCode
+            );
+            if (rows.isEmpty() || rows.get(0) == null) return;
+            DestinationDetailVO old = objectMapper.readValue(rows.get(0), DestinationDetailVO.class);
+            DestinationDetailVO updated = new DestinationDetailVO(
+                    old.cityCode(), old.name(), old.headline(),
+                    subtitle != null ? subtitle : old.subtitle(),
+                    tag != null && !tag.isEmpty() ? tag : old.tag(),
+                    old.coverUrl(), old.bestSeason(), old.recommendedDays(),
+                    budget != null ? budget : old.budgetPerPerson(),
+                    old.landmarks(), old.routes()
+            );
+            jdbc.update("UPDATE destinations SET detail_json = ? WHERE city_code = ?",
+                    objectMapper.writeValueAsString(updated), cityCode);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String sanitizeCoverUrl(String raw) {
+        if (raw == null || raw.isBlank()) return "img/banner-hero.jpg";
+        if (raw.contains("..")) throw new IllegalArgumentException("封面路径不合法");
+        if (com.travel.planner.service.MediaStorageService.isSafeMediaUrl(raw)) return raw;
+        if (SAFE_COVER_LOCAL.matcher(raw).matches()) return raw;
+        if (SAFE_COVER_HTTP.matcher(raw).matches() && raw.length() <= 512) return raw;
+        throw new IllegalArgumentException("封面图片仅支持站内图片路径或 http(s) 链接");
     }
 
     /** 删除热门目的地。 */
@@ -197,6 +279,7 @@ public class AdminController {
     public Map<String, Object> deleteDestination(@PathVariable String cityCode) {
         requireAdmin();
         int n = jdbc.update("DELETE FROM destinations WHERE city_code = ?", cityCode);
+        if (n > 0) recordAudit("DEST_DELETE", "DESTINATION", cityCode, null, Map.of());
         return Map.of("ok", n > 0, "cityCode", cityCode);
     }
 
@@ -218,9 +301,10 @@ public class AdminController {
             for (Map<String, Object> row : rows) {
                 String code = String.valueOf(row.get("city_code"));
                 String name = String.valueOf(row.get("name"));
-                Integer trips = jdbc.queryForObject("SELECT COUNT(*) FROM trip WHERE destination ILIKE ?", Integer.class, "%" + name + "%");
-                Integer posts = jdbc.queryForObject("SELECT COUNT(*) FROM travel_post WHERE destination ILIKE ?", Integer.class, "%" + name + "%");
-                Integer favs = jdbc.queryForObject("SELECT COUNT(*) FROM favorite_place WHERE location ILIKE ? OR name ILIKE ?", Integer.class, "%" + name + "%", "%" + name + "%");
+                String safeLike = "%" + TravelPostRepository.normalizeLike(name) + "%";
+                Integer trips = jdbc.queryForObject("SELECT COUNT(*) FROM trip WHERE destination ILIKE ? ESCAPE '\\'", Integer.class, safeLike);
+                Integer posts = jdbc.queryForObject("SELECT COUNT(*) FROM travel_post WHERE destination ILIKE ? ESCAPE '\\'", Integer.class, safeLike);
+                Integer favs = jdbc.queryForObject("SELECT COUNT(*) FROM favorite_place WHERE location ILIKE ? ESCAPE '\\' OR name ILIKE ? ESCAPE '\\'", Integer.class, safeLike, safeLike);
                 int score = 50 + (trips == null ? 0 : trips * 3) + (posts == null ? 0 : posts * 2) + (favs == null ? 0 : favs);
                 jdbc.update("UPDATE destinations SET heat_score = ?, updated_at = NOW() WHERE city_code = ?", score, code);
             }
@@ -238,24 +322,23 @@ public class AdminController {
         List<Map<String, Object>> rows;
         if (kw.isEmpty()) {
             rows = jdbc.queryForList(
-                    "SELECT p.id, p.title, p.destination, p.content, p.images::text AS \"imagesJson\", p.visibility, p.likes_count AS \"likesCount\", p.clone_count AS \"cloneCount\", p.created_at AS \"createdAt\", u.username AS \"authorUsername\", COALESCE(NULLIF(u.nickname, ''), u.username) AS \"authorName\" " +
+                    "SELECT p.id, p.title, p.destination, p.content, p.images::text AS \"imagesJson\", p.visibility, p.likes_count AS \"likesCount\", p.clone_count AS \"cloneCount\", p.created_at AS \"createdAt\", u.username AS \"authorUsername\", u.role AS \"authorRole\", COALESCE(u.status, 'ACTIVE') AS \"authorStatus\", COALESCE(NULLIF(u.nickname, ''), u.username) AS \"authorName\" " +
                     "FROM travel_post p JOIN app_user u ON u.id = p.author_id ORDER BY p.created_at DESC LIMIT 100"
             );
         } else {
-            String like = "%" + kw + "%";
+            String like = "%" + TravelPostRepository.normalizeLike(kw) + "%";
             rows = jdbc.queryForList(
-                    "SELECT p.id, p.title, p.destination, p.content, p.images::text AS \"imagesJson\", p.visibility, p.likes_count AS \"likesCount\", p.clone_count AS \"cloneCount\", p.created_at AS \"createdAt\", u.username AS \"authorUsername\", COALESCE(NULLIF(u.nickname, ''), u.username) AS \"authorName\" " +
-                    "FROM travel_post p JOIN app_user u ON u.id = p.author_id WHERE p.title ILIKE ? OR p.destination ILIKE ? OR u.username ILIKE ? ORDER BY p.created_at DESC LIMIT 100",
+                    "SELECT p.id, p.title, p.destination, p.content, p.images::text AS \"imagesJson\", p.visibility, p.likes_count AS \"likesCount\", p.clone_count AS \"cloneCount\", p.created_at AS \"createdAt\", u.username AS \"authorUsername\", u.role AS \"authorRole\", COALESCE(u.status, 'ACTIVE') AS \"authorStatus\", COALESCE(NULLIF(u.nickname, ''), u.username) AS \"authorName\" " +
+                    "FROM travel_post p JOIN app_user u ON u.id = p.author_id WHERE p.title ILIKE ? ESCAPE '\\' OR p.destination ILIKE ? ESCAPE '\\' OR u.username ILIKE ? ESCAPE '\\' ORDER BY p.created_at DESC LIMIT 100",
                     like, like, like
             );
         }
-        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         for (Map<String, Object> row : rows) {
             Object raw = row.remove("imagesJson");
             List<String> imgs = List.of();
             if (raw != null) {
                 try {
-                    imgs = mapper.readValue(String.valueOf(raw), new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {});
+                    imgs = objectMapper.readValue(String.valueOf(raw), new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {});
                 } catch (Exception ignored) {
                 }
             }
@@ -269,6 +352,7 @@ public class AdminController {
     public Map<String, Object> hidePost(@PathVariable String id) {
         requireAdmin();
         int n = jdbc.update("UPDATE travel_post SET visibility = 'PRIVATE', updated_at = NOW() WHERE id = ?", id);
+        if (n > 0) recordAudit("POST_HIDE", "POST", id, null, Map.of("visibility", "PRIVATE"));
         return Map.of("ok", n > 0, "id", id, "visibility", "PRIVATE");
     }
 
@@ -277,27 +361,33 @@ public class AdminController {
     public Map<String, Object> restorePost(@PathVariable String id) {
         requireAdmin();
         int n = jdbc.update("UPDATE travel_post SET visibility = 'PUBLIC', updated_at = NOW() WHERE id = ?", id);
+        if (n > 0) recordAudit("POST_RESTORE", "POST", id, null, Map.of("visibility", "PUBLIC"));
         return Map.of("ok", n > 0, "id", id, "visibility", "PUBLIC");
     }
 
-    /** AI 治理：一键扫描全站社区帖子，锁定敏感词与违规风险。 */
+    /**
+     * 只读风险扫描：按敏感词分级标记帖子与评论供人工复核，禁止在扫描过程中自动删帖/删评/封号。
+     */
     @PostMapping("/ai-audit/scan")
     public Map<String, Object> aiAuditScan(@RequestBody(required = false) Map<String, Object> body) {
         requireAdmin();
-        // 依据《网络安全法》《网络信息内容生态治理规定》《刑法》等法律法规分级设定：
-        // 高风险：涉及暴恐邪教、黄赌毒、枪爆违禁、电信网络诈骗、非法集资及违法黑产等法律红线
-        List<String> highWords = new java.util.ArrayList<>(List.of(
-                "赌博", "博彩", "网赌", "六合彩", "色情", "招嫖", "卖淫", "毒品", "冰毒", "大麻", "摇头丸",
-                "枪支", "弹药", "炸药", "管制刀具", "暴恐", "恐怖袭击", "邪教", "自杀教学", "反动",
-                "诈骗", "电信诈骗", "洗钱", "跑分", "刷单", "套现", "非法集资", "传销", "假币", "假证",
-                "代开发票", "办假证", "窃听器", "迷药", "外挂", "违禁品", "黑产", "买卖个人信息", "偷拍"
-        ));
-        // 中风险：涉及违规广告导流、旅游黑产/黄牛倒票、低价陷阱及人身攻击等需人工复核内容
-        List<String> mediumWords = new java.util.ArrayList<>(List.of(
-                "加微信", "微信号", "加V", "加QQ", "私聊转账", "代购", "低价票", "内部票", "黄牛", "倒票",
-                "返现", "引流", "兼职日结", "零团费", "黑导游", "免费领", "广告", "刷好评", "水军",
-                "人肉搜索", "曝光隐私", "辱骂", "造谣"
-        ));
+        List<String> highWords = new java.util.ArrayList<>(
+                moderationService != null
+                        ? com.travel.planner.service.ContentModerationService.HIGH_RISK_WORDS
+                        : List.of(
+                                "赌博", "博彩", "网赌", "六合彩", "色情", "招嫖", "卖淫", "毒品", "冰毒", "大麻", "摇头丸",
+                                "枪支", "弹药", "炸药", "管制刀具", "暴恐", "恐怖袭击", "邪教", "自杀教学", "反动",
+                                "诈骗", "电信诈骗", "洗钱", "跑分", "刷单", "套现", "非法集资", "传销", "假币", "假证",
+                                "代开发票", "办假证", "窃听器", "迷药", "外挂", "违禁品", "黑产", "买卖个人信息", "偷拍"
+                        ));
+        List<String> mediumWords = new java.util.ArrayList<>(
+                moderationService != null
+                        ? com.travel.planner.service.ContentModerationService.MEDIUM_RISK_WORDS
+                        : List.of(
+                                "加微信", "微信号", "加V", "加QQ", "私聊转账", "代购", "低价票", "内部票", "黄牛", "倒票",
+                                "返现", "引流", "兼职日结", "零团费", "黑导游", "免费领", "广告", "刷好评", "水军",
+                                "人肉搜索", "曝光隐私", "辱骂", "造谣"
+                        ));
         if (body != null && body.get("customWords") != null) {
             String raw = String.valueOf(body.get("customWords")).trim();
             if (!raw.isEmpty()) {
@@ -307,10 +397,9 @@ public class AdminController {
             }
         }
         List<Map<String, Object>> posts = jdbc.queryForList(
-                "SELECT p.id, p.title, p.destination, p.content, p.images::text AS \"imagesJson\", p.visibility, u.username AS \"authorUsername\", COALESCE(NULLIF(u.nickname, ''), u.username) AS \"authorName\", COALESCE(u.status, 'ACTIVE') AS \"authorStatus\" " +
+                "SELECT p.id, p.title, p.destination, p.content, p.images::text AS \"imagesJson\", p.visibility, u.username AS \"authorUsername\", u.role AS \"authorRole\", COALESCE(NULLIF(u.nickname, ''), u.username) AS \"authorName\", COALESCE(u.status, 'ACTIVE') AS \"authorStatus\" " +
                 "FROM travel_post p JOIN app_user u ON u.id = p.author_id ORDER BY p.created_at DESC LIMIT 200"
         );
-        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         List<Map<String, Object>> results = new java.util.ArrayList<>();
         int highCount = 0;
         int mediumCount = 0;
@@ -334,35 +423,16 @@ public class AdminController {
             String postId = String.valueOf(p.get("id"));
             String visibility = String.valueOf(p.get("visibility"));
             String authorUsername = String.valueOf(p.getOrDefault("authorUsername", ""));
+            String authorRole = String.valueOf(p.getOrDefault("authorRole", "USER"));
             String authorStatus = String.valueOf(p.getOrDefault("authorStatus", "ACTIVE"));
             String suggestion;
 
             if ("HIGH".equals(level)) {
                 highCount++;
-                // 涉及法律红线：AI 自动下架违规帖子，并对非管理员作者自动封禁（命中>=2个高危词永久封禁，否则封禁7天）
-                jdbc.update("DELETE FROM travel_post WHERE id = ?", postId);
-                visibility = "REMOVED";
-                if (!"admin".equalsIgnoreCase(authorUsername) && !authorUsername.isBlank()) {
-                    if (hits.size() >= 2) {
-                        jdbc.update("UPDATE app_user SET status = 'BANNED', banned_until = NULL WHERE username = ?", authorUsername);
-                        suggestion = "命中多项法律红线，AI 已自动下架帖子并永久封禁作者账号";
-                    } else {
-                        jdbc.update("UPDATE app_user SET status = 'BANNED', banned_until = NOW() + INTERVAL '7 days' WHERE username = ?", authorUsername);
-                        suggestion = "命中法律红线，AI 已自动下架帖子并封禁作者账号 7 天";
-                    }
-                    authorStatus = "BANNED";
-                } else {
-                    suggestion = "命中法律红线，AI 已自动下架违规帖子";
-                }
+                suggestion = "命中高风险敏感词，请人工核实语境（如是否为防骗科普）后决定隐藏、下架或封禁作者";
             } else if ("MEDIUM".equals(level)) {
                 mediumCount++;
-                if ("PUBLIC".equalsIgnoreCase(visibility)) {
-                    jdbc.update("UPDATE travel_post SET visibility = 'PRIVATE', updated_at = NOW() WHERE id = ?", postId);
-                    visibility = "PRIVATE";
-                    suggestion = "疑似违规营销或导流内容，AI 已自动隐藏（转为私密）";
-                } else {
-                    suggestion = "疑似违规营销或导流内容，当前已处于隐藏状态";
-                }
+                suggestion = "疑似营销导流或争议词，建议人工复核后按需隐藏";
             } else {
                 safeCount++;
                 suggestion = "内容正常，未检出违规敏感词";
@@ -376,6 +446,7 @@ public class AdminController {
             item.put("visibility", visibility);
             item.put("authorName", p.get("authorName"));
             item.put("authorUsername", authorUsername);
+            item.put("authorRole", authorRole);
             item.put("authorStatus", authorStatus);
             item.put("riskLevel", level);
             item.put("hitWords", hits);
@@ -384,7 +455,7 @@ public class AdminController {
             Object rawImgs = p.get("imagesJson");
             if (rawImgs != null) {
                 try {
-                    imgs = mapper.readValue(String.valueOf(rawImgs), new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {});
+                    imgs = objectMapper.readValue(String.valueOf(rawImgs), new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {});
                 } catch (Exception ignored) {
                 }
             }
@@ -393,44 +464,45 @@ public class AdminController {
         }
         results.sort((a, b) -> Integer.compare(riskRank(String.valueOf(b.get("riskLevel"))), riskRank(String.valueOf(a.get("riskLevel")))));
 
-        // 同步扫描评论区：命中高危法律红线自动删除评论并封禁作者，命中中危违规内容自动删除评论
-        int removedCommentCount = 0;
+        // 同步只读扫描评论区，标记命中敏感词的评论供人工复核
+        List<Map<String, Object>> flaggedComments = new java.util.ArrayList<>();
         List<Map<String, Object>> comments = jdbc.queryForList(
-                "SELECT c.id, c.content, u.username AS \"authorUsername\" " +
-                "FROM travel_post_comment c JOIN app_user u ON u.id = c.author_id ORDER BY c.created_at DESC LIMIT 300"
+                "SELECT c.id, c.post_id AS \"postId\", p.title AS \"postTitle\", c.content, u.username AS \"authorUsername\", u.role AS \"authorRole\", COALESCE(NULLIF(u.nickname, ''), u.username) AS \"authorName\" " +
+                "FROM travel_post_comment c JOIN travel_post p ON p.id = c.post_id JOIN app_user u ON u.id = c.author_id ORDER BY c.created_at DESC LIMIT 300"
         );
         for (Map<String, Object> c : comments) {
             String cText = String.valueOf(c.getOrDefault("content", "")).toLowerCase();
-            int cHighHits = 0;
-            boolean cMediumHit = false;
+            List<String> cHits = new java.util.ArrayList<>();
+            String cLevel = "SAFE";
             for (String w : highWords) {
-                if (cText.contains(w.toLowerCase())) cHighHits++;
+                if (cText.contains(w.toLowerCase())) {
+                    cHits.add(w);
+                    cLevel = "HIGH";
+                }
             }
             for (String w : mediumWords) {
-                if (cText.contains(w.toLowerCase())) { cMediumHit = true; break; }
-            }
-            if (cHighHits > 0 || cMediumHit) {
-                jdbc.update("DELETE FROM travel_post_comment WHERE id = ?", c.get("id"));
-                removedCommentCount++;
-                String cAuthor = String.valueOf(c.getOrDefault("authorUsername", ""));
-                if (cHighHits > 0 && !"admin".equalsIgnoreCase(cAuthor) && !cAuthor.isBlank()) {
-                    if (cHighHits >= 2) {
-                        jdbc.update("UPDATE app_user SET status = 'BANNED', banned_until = NULL WHERE username = ?", cAuthor);
-                    } else {
-                        jdbc.update("UPDATE app_user SET status = 'BANNED', banned_until = NOW() + INTERVAL '7 days' WHERE username = ?", cAuthor);
-                    }
+                if (cText.contains(w.toLowerCase())) {
+                    cHits.add(w);
+                    if (!"HIGH".equals(cLevel)) cLevel = "MEDIUM";
                 }
+            }
+            if (!"SAFE".equals(cLevel)) {
+                Map<String, Object> flagged = new LinkedHashMap<>(c);
+                flagged.put("riskLevel", cLevel);
+                flagged.put("hitWords", cHits);
+                flaggedComments.add(flagged);
             }
         }
 
-        return Map.of(
-                "total", posts.size(),
-                "highCount", highCount,
-                "mediumCount", mediumCount,
-                "safeCount", safeCount,
-                "removedCommentCount", removedCommentCount,
-                "items", results
-        );
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("total", posts.size());
+        out.put("highCount", highCount);
+        out.put("mediumCount", mediumCount);
+        out.put("safeCount", safeCount);
+        out.put("flaggedCommentCount", flaggedComments.size());
+        out.put("flaggedComments", flaggedComments);
+        out.put("items", results);
+        return out;
     }
 
     private static int riskRank(String level) {
@@ -444,6 +516,7 @@ public class AdminController {
     public Map<String, Object> deletePost(@PathVariable String id) {
         requireAdmin();
         int n = jdbc.update("DELETE FROM travel_post WHERE id = ?", id);
+        if (n > 0) recordAudit("POST_DELETE", "POST", id, null, Map.of());
         return Map.of("ok", n > 0, "id", id);
     }
 
@@ -462,6 +535,7 @@ public class AdminController {
     public Map<String, Object> deleteComment(@PathVariable String id) {
         requireAdmin();
         int n = jdbc.update("DELETE FROM travel_post_comment WHERE id = ?", id);
+        if (n > 0) recordAudit("COMMENT_DELETE", "COMMENT", id, null, Map.of());
         return Map.of("ok", n > 0, "id", id);
     }
 
@@ -498,7 +572,13 @@ public class AdminController {
         if (!"ACTIVE".equals(status) && !"BANNED".equals(status)) {
             throw new IllegalArgumentException("状态仅支持 ACTIVE 或 BANNED");
         }
-        String role = jdbc.queryForObject("SELECT role FROM app_user WHERE id = ?", String.class, id);
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT username, role FROM app_user WHERE id = ?", id);
+        if (rows.isEmpty()) {
+            throw new ResourceNotFoundException("用户不存在");
+        }
+        String username = String.valueOf(rows.get(0).get("username"));
+        String role = String.valueOf(rows.get(0).get("role"));
         if ("ADMIN".equalsIgnoreCase(role)) {
             throw new IllegalArgumentException("不能封禁系统管理员账号");
         }
@@ -512,7 +592,55 @@ public class AdminController {
         } else {
             n = jdbc.update("UPDATE app_user SET status = ?, banned_until = NULL WHERE id = ?", status, id);
         }
+        if ("BANNED".equals(status) && authService != null) {
+            authService.bumpTokenVersionAndRevokeSessions(username);
+        }
+        String reason = body.get("reason") == null ? null : String.valueOf(body.get("reason")).trim();
+        recordAudit("BANNED".equals(status) ? "USER_BAN" : "USER_UNBAN", "USER", username, reason,
+                Map.of("userId", id, "status", status, "durationDays", days));
         return Map.of("ok", n > 0, "id", id, "status", status, "durationDays", days);
+    }
+
+    /** 管理员审计操作流水。 */
+    @GetMapping("/audit-logs")
+    public List<Map<String, Object>> listAuditLogs(@RequestParam(defaultValue = "100") int limit) {
+        requireAdmin();
+        if (auditService == null) {
+            return List.of();
+        }
+        return auditService.listRecent(limit);
+    }
+
+    /** 社区内容举报队列。 */
+    @GetMapping("/reports")
+    public List<Map<String, Object>> listReports(@RequestParam(required = false, defaultValue = "PENDING") String status,
+                                                 @RequestParam(defaultValue = "100") int limit) {
+        requireAdmin();
+        if (reportService == null) {
+            return List.of();
+        }
+        return reportService.listReports(status, limit);
+    }
+
+    /** 处理社区内容举报（RESOLVED / DISMISSED）。 */
+    @PatchMapping("/reports/{id}")
+    public Map<String, Object> handleReport(@PathVariable String id, @RequestBody Map<String, Object> body) {
+        requireAdmin();
+        if (reportService == null) {
+            throw new IllegalStateException("举报服务暂不可用");
+        }
+        String status = String.valueOf(body.getOrDefault("status", "")).trim().toUpperCase();
+        String handleNote = body.get("handleNote") == null ? null : String.valueOf(body.get("handleNote")).trim();
+        String admin = currentUser.username().orElse("admin");
+        Map<String, Object> out = reportService.handleReport(id, admin, status, handleNote);
+        recordAudit("REPORT_" + status, "REPORT", id, handleNote, Map.of("status", status));
+        return out;
+    }
+
+    private void recordAudit(String action, String targetType, String targetId, String reason, Map<String, Object> detail) {
+        if (auditService != null) {
+            auditService.record(currentUser.username().orElse("admin"), action, targetType, targetId, reason, detail);
+        }
     }
 
     /** 按用户名封禁违规作者（供 AI 社区治理页直接操作）。 */
@@ -521,8 +649,8 @@ public class AdminController {
         requireAdmin();
         String username = String.valueOf(body.getOrDefault("username", "")).trim();
         if (username.isEmpty()) throw new IllegalArgumentException("用户名不能为空");
-        Long uid = jdbc.queryForObject("SELECT id FROM app_user WHERE username = ?", Long.class, username);
-        if (uid == null) throw new IllegalArgumentException("未找到用户：" + username);
+        Long uid = jdbc.query("SELECT id FROM app_user WHERE username = ?", rs -> rs.next() ? rs.getLong(1) : null, username);
+        if (uid == null) throw new ResourceNotFoundException("用户不存在");
         Map<String, Object> req = new LinkedHashMap<>();
         req.put("status", "BANNED");
         req.put("durationDays", body.getOrDefault("durationDays", 0));

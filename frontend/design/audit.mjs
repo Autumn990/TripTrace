@@ -12,7 +12,18 @@ const targets = [
   "public/index.html",
   "public/css/style.css",
   "public/js/api.js",
+  "public/js/qr-encoder.js",
   "public/js/ui.js",
+  "public/js/admin.js",
+  "public/js/app-core.js",
+  "public/js/app-auth.js",
+  "public/js/app-home.js",
+  "public/js/app-workspace.js",
+  "public/js/app-plan.js",
+  "public/js/app-trips.js",
+  "public/js/app-favorites.js",
+  "public/js/app-community.js",
+  "public/js/app-share.js",
   "public/js/app.js",
 ];
 

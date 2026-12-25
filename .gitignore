@@ -15,6 +15,7 @@ frontend/node_modules/
 # ===== 日志与运行数据 =====
 *.log
 logs/
+data/uploads/
 
 # ===== IDE / 编辑器 =====
 .claude/
@@ -22,6 +23,8 @@ logs/
 .openidea/
 backend/.openidea/
 .workbuddy/
+.workbuddy-ai/
+.wb_download_tmp.html
 *.iml
 *.ipr
 *.iws

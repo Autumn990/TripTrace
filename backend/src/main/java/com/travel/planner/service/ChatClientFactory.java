@@ -125,7 +125,15 @@ public class ChatClientFactory {
         return OLLAMA.equals(resolved) ? ollamaChatModel : qwenChatModel;
     }
 
-    /** 按精确路由键构建 ChatClient（带系统提示词与滑动窗口记忆）。 */
+    /** 构建无记忆的 ChatClient（专供单次结构化生成、修订、格式修复等任务，防止写入共享 default 记忆桶导致跨用户泄漏）。 */
+    public ChatClient getStatelessClient(String modelKey) {
+        ChatModel model = getModel(modelKey);
+        return ChatClient.builder(model)
+                .defaultSystem(systemPrompt)
+                .build();
+    }
+
+    /** 按精确路由键构建 ChatClient（带系统提示词与滑动窗口记忆，调用方必须传入按用户隔离的 CONVERSATION_ID）。 */
     public ChatClient getClient(String modelKey) {
         ChatModel model = getModel(modelKey);
         return ChatClient.builder(model)
@@ -135,12 +143,12 @@ public class ChatClientFactory {
     }
 
     /**
-     * 同步调用容灾封装：自动模式下云端调用异常/空响应时自动切换本地 Ollama 重试。
+     * 同步调用容灾封装：使用无记忆客户端，自动模式下云端调用异常/空响应时自动切换本地 Ollama 重试。
      */
     public String callWithFailover(String requestedKey, Function<ChatClient, String> action) {
         String route = resolveModelKey(requestedKey);
         try {
-            String res = action.apply(getClient(route));
+            String res = action.apply(getStatelessClient(route));
             if (res == null || res.isBlank()) {
                 throw new IllegalStateException("模型返回空内容");
             }
@@ -151,7 +159,7 @@ public class ChatClientFactory {
         } catch (Exception ex) {
             if (QWEN.equals(route) && shouldFailover(requestedKey)) {
                 markCloudFailure(ex);
-                return action.apply(getClient(OLLAMA));
+                return action.apply(getStatelessClient(OLLAMA));
             }
             throw ex;
         }

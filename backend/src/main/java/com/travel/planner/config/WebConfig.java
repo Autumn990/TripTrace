@@ -31,10 +31,14 @@ public class WebConfig implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(aiRateLimitInterceptor)
-                .addPathPatterns("/api/workspace/plan-stream", "/api/chat/**", "/api/agent/**", "/api/poi-image", "/api/info/poi-image");
+                .addPathPatterns("/api/workspace/plan/stream", "/api/chat/**", "/api/agent/**",
+                        "/api/trips/generate", "/api/trip/generate",
+                        "/api/trips/*/revise", "/api/trip/mine/*/revise",
+                        "/api/eval/run", "/api/media/upload",
+                        "/api/poi-image", "/api/info/poi-image");
         registry.addInterceptor(securityQuestionInterceptor)
                 .addPathPatterns("/api/**")
-                .excludePathPatterns("/api/auth/**", "/api/status", "/api/poi-image", "/api/info/poi-image");
+                .excludePathPatterns("/api/auth/**", "/api/status", "/api/poi-image", "/api/info/poi-image", "/api/media/*");
     }
 
     /**

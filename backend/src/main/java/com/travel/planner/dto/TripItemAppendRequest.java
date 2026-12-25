@@ -30,6 +30,7 @@ public record TripItemAppendRequest(
         String tip,
         Double lng,
         Double lat,
-        Integer durationMinutes
+        Integer durationMinutes,
+        Integer expectedVersion
 ) {
 }

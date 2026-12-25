@@ -135,7 +135,7 @@ public class WorkspaceService {
                 .orElseThrow(() -> tripRepository.existsById(tripId)
                         ? new ForbiddenException("无权访问该行程")
                         : new ResourceNotFoundException("行程不存在"));
-        WorkspaceDraftStore.DraftRecord rec = draftStore.put(null, uid, tripId, plan);
+        WorkspaceDraftStore.DraftRecord rec = draftStore.put(null, uid, tripId, tripRepository.maxVersion(tripId), plan);
         return buildDraftPayload(rec, null);
     }
 
@@ -159,8 +159,7 @@ public class WorkspaceService {
             throw new IllegalArgumentException("该帖子未附带结构化旅行规划");
         }
         TripPlan copied = TripService.ensureItemIds(TripService.recalculateBudget(post.tripPlan()));
-        postRepository.incrementCloneCount(postId);
-        WorkspaceDraftStore.DraftRecord rec = draftStore.put(null, uid, null, copied);
+        WorkspaceDraftStore.DraftRecord rec = draftStore.put(null, uid, null, null, postId, copied);
         return buildDraftPayload(rec, null);
     }
 
@@ -172,6 +171,14 @@ public class WorkspaceService {
         if (rec.ownerId() != null && (uid == null || !rec.ownerId().equals(uid))) {
             throw new ForbiddenException("无权访问该规划草案");
         }
+        return buildDraftPayload(rec, null);
+    }
+
+    /** 按会话 ID 恢复当前用户最近保存的工作台草案。 */
+    public Map<String, Object> getDraftByConversation(String conversationId) {
+        long uid = requireUserId();
+        WorkspaceDraftStore.DraftRecord rec = draftStore.findLatestByConversation(conversationId, uid)
+                .orElseThrow(() -> new ResourceNotFoundException("该对话暂无关联的行程草案"));
         return buildDraftPayload(rec, null);
     }
 
@@ -190,16 +197,23 @@ public class WorkspaceService {
         String saveNote = (note == null || note.isBlank())
                 ? (rec.sourceTripId() != null && !saveAsNew ? "AI 工作台对话调整" : "AI 工作台保存")
                 : note.trim();
-        TripUpdateRequest req = new TripUpdateRequest(plan, saveNote, true);
+        TripUpdateRequest req = new TripUpdateRequest(plan, saveNote, true, rec.sourceTripVersion());
 
         TripDetailVO saved;
         if (rec.sourceTripId() != null && !saveAsNew) {
             saved = tripService.updateOwned(rec.sourceTripId(), req);
         } else {
             saved = tripService.createManual(req);
+            if (rec.sourcePostId() != null && !rec.sourcePostId().isBlank()) {
+                try {
+                    postRepository.incrementCloneCount(rec.sourcePostId());
+                } catch (Exception e) {
+                    log.warn("累加帖子复刻计数失败: {}", e.toString());
+                }
+            }
         }
-        // 更新草案关联到最新落库行程 ID，后续若继续对话修改可直接演进
-        draftStore.put(rec.draftId(), uid, saved.id(), saved.plan());
+        // 更新草案关联到最新落库行程 ID，后续若继续对话修改可直接演进（并清除 sourcePostId 防止重复计数）
+        draftStore.put(rec.draftId(), uid, saved.id(), saved.version(), null, saved.plan());
         return saved;
     }
 
@@ -224,6 +238,8 @@ public class WorkspaceService {
             basePlan = tripRepository.findOwned(effectiveSourceTripId, uid).orElse(null);
         }
         final String draftId = existingDraft != null ? existingDraft.draftId() : WorkspaceDraftStore.newDraftId();
+        final Integer sourceTripVersion = existingDraft != null ? existingDraft.sourceTripVersion()
+                : (effectiveSourceTripId == null || uid == null ? null : tripRepository.maxVersion(effectiveSourceTripId));
         final String mode = basePlan != null ? "revise" : "create";
         final String memKey = "ws:" + (uid == null ? "g:" : "u:" + uid + ":") + request.conversationId();
 
@@ -268,7 +284,7 @@ public class WorkspaceService {
             String primaryRoute = chatClientFactory.resolveModelKey("auto");
             boolean allowFailover = chatClientFactory.shouldFailover("auto");
             executeStream(primaryRoute, allowFailover, request, turnSystemPrompt, memKey,
-                    uid, draftId, effectiveSourceTripId, basePlan, emitter);
+                    uid, draftId, effectiveSourceTripId, sourceTripVersion, basePlan, emitter);
         } catch (Exception e) {
             log.error("工作台规划处理失败", e);
             SseUtil.send(emitter, "error", "规划暂时无法完成，请稍后重试");
@@ -284,6 +300,7 @@ public class WorkspaceService {
                                Long uid,
                                String draftId,
                                String sourceTripId,
+                               Integer sourceTripVersion,
                                TripPlan basePlan,
                                SseEmitter emitter) {
         ChatClient client = chatClientFactory.getClient(route);
@@ -380,9 +397,7 @@ public class WorkspaceService {
                     abortStream.run();
                     break;
                 }
-                try {
-                    emitter.send(SseEmitter.event().comment("hb"));
-                } catch (Exception ex) {
+                if (!SseUtil.sendHeartbeat(emitter)) {
                     log.debug("工作台客户端已断开，取消上游模型流式请求");
                     abortStream.run();
                     break;
@@ -397,7 +412,7 @@ public class WorkspaceService {
                 throw (err instanceof Exception ex) ? ex : new RuntimeException(err);
             }
             finishStream(route, request, full.toString(), emittedLen.get(), markerSeen.get(),
-                    memKey, uid, draftId, sourceTripId, basePlan, emitter);
+                    memKey, uid, draftId, sourceTripId, sourceTripVersion, basePlan, emitter);
         } catch (Exception e) {
             if (disconnected.get()) {
                 SseUtil.complete(emitter);
@@ -406,8 +421,9 @@ public class WorkspaceService {
             if (allowFailover && ChatClientFactory.QWEN.equals(route) && emittedLen.get() == 0) {
                 log.warn("云端模型不可用，工作台自动切换本地模型: {}", e.getMessage());
                 chatClientFactory.markCloudFailure(e);
+                removeTrailingOrphanUserMessage(memKey, request.message());
                 executeStream(ChatClientFactory.OLLAMA, false, request, turnSystemPrompt, memKey,
-                        uid, draftId, sourceTripId, basePlan, emitter);
+                        uid, draftId, sourceTripId, sourceTripVersion, basePlan, emitter);
                 return;
             }
             log.error("工作台流式输出异常", e);
@@ -425,6 +441,7 @@ public class WorkspaceService {
                               Long uid,
                               String draftId,
                               String sourceTripId,
+                              Integer sourceTripVersion,
                               TripPlan basePlan,
                               SseEmitter emitter) {
         int idxJson = fullText.indexOf(MARKER_JSON);
@@ -485,7 +502,8 @@ public class WorkspaceService {
             if (parsed != null) {
                 TripPlan enriched = finalizePlan(parsed, request.preferences(), basePlan);
                 TripDiffService.Diff diff = basePlan != null ? tripDiffService.diff(basePlan, enriched) : null;
-                WorkspaceDraftStore.DraftRecord savedRec = draftStore.put(draftId, uid, sourceTripId, enriched);
+                WorkspaceDraftStore.DraftRecord savedRec = draftStore.put(
+                        draftId, uid, sourceTripId, sourceTripVersion, null, request.conversationId(), enriched);
                 SseUtil.send(emitter, "plan", buildDraftPayload(savedRec, diff));
                 hasPlan = true;
             }
@@ -529,6 +547,9 @@ public class WorkspaceService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("draftId", rec.draftId());
         out.put("sourceTripId", rec.sourceTripId() == null ? "" : rec.sourceTripId());
+        if (rec.sourceTripVersion() != null) {
+            out.put("sourceTripVersion", rec.sourceTripVersion());
+        }
         out.put("plan", rec.plan());
         out.put("status", diff != null ? "updated" : "created");
         out.put("routeStats", computeRouteStats(rec.plan()));
@@ -644,6 +665,20 @@ public class WorkspaceService {
                 else if ("assistant".equals(row.get("role"))) restored.add(new AssistantMessage(content));
             }
             if (!restored.isEmpty()) chatMemory.add(memKey, restored);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void removeTrailingOrphanUserMessage(String memKey, String rawMessage) {
+        try {
+            List<Message> existing = chatMemory.get(memKey);
+            if (existing == null || existing.isEmpty()) return;
+            Message last = existing.get(existing.size() - 1);
+            if (last instanceof UserMessage && rawMessage != null && rawMessage.equals(last.getText())) {
+                List<Message> trimmed = new ArrayList<>(existing.subList(0, existing.size() - 1));
+                chatMemory.clear(memKey);
+                if (!trimmed.isEmpty()) chatMemory.add(memKey, trimmed);
+            }
         } catch (Exception ignored) {
         }
     }

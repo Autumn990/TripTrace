@@ -215,12 +215,10 @@ public class TripActionTools {
                 return "未在你的「我的行程」中找到匹配的已保存行程，请先点击「保存至我的行程」后再导出 PDF。";
             }
             Map<String, Object> trip = rows.get(0);
-            String id = String.valueOf(trip.get("id"));
             String title = String.valueOf(trip.get("title") != null ? trip.get("title") : trip.get("destination"));
             Object shareToken = trip.get("share_token");
-            String pdfUrl = "/api/trips/" + id + "/export/pdf";
             StringBuilder sb = new StringBuilder();
-            sb.append(String.format("已为行程「%s」生成导出链接：\n- PDF 行程单下载：%s", title, pdfUrl));
+            sb.append(String.format("已找到行程「%s」，请前往「我的行程 → 行程详情」点击「导出 PDF」或「导出日历」获取文件。", title));
             if (shareToken != null && !String.valueOf(shareToken).isBlank()) {
                 sb.append(String.format("\n- 免登录只读分享链接：/share/%s", shareToken));
             }

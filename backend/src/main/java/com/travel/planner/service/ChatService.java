@@ -319,14 +319,17 @@ public class ChatService {
         if (seq == null || seq.length() < 90) {
             return -1;
         }
-        String text = seq.toString();
+        int totalLen = seq.length();
+        int maxWindow = 4000;
+        int windowStart = Math.max(0, totalLen - maxWindow);
+        String text = seq.subSequence(windowStart, totalLen).toString();
+        int len = text.length();
 
-        // 1 & 2) 按行检测重复
+        // 1 & 2) 按行检测重复（仅扫描末尾有界窗口，避免长输出 O(N^2)）
         Map<String, Integer> lineCounts = new HashMap<>();
         String prevTrimmed = "";
         int consecutive = 0;
         int idx = 0;
-        int len = text.length();
         while (idx < len) {
             int nl = text.indexOf('\n', idx);
             if (nl < 0) {
@@ -338,7 +341,7 @@ public class ChatService {
                 if (line.equals(prevTrimmed) && line.length() >= 8) {
                     consecutive++;
                     if (consecutive >= 3) {
-                        return idx;
+                        return windowStart + idx;
                     }
                 } else {
                     prevTrimmed = line;
@@ -347,7 +350,7 @@ public class ChatService {
                 if (line.length() >= 16) {
                     int cnt = lineCounts.merge(line, 1, Integer::sum);
                     if (cnt >= 3) {
-                        return idx;
+                        return windowStart + idx;
                     }
                 }
             }
@@ -361,7 +364,7 @@ public class ChatService {
             int p2 = p3 - unitLen;
             int p1 = p2 - unitLen;
             if (text.regionMatches(p1, text, p2, unitLen) && text.regionMatches(p2, text, p3, unitLen)) {
-                return p2;
+                return windowStart + p2;
             }
         }
         return -1;

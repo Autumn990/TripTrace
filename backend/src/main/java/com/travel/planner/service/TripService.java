@@ -9,6 +9,7 @@ import com.travel.planner.dto.TripRequest;
 import com.travel.planner.dto.TripSummaryVO;
 import com.travel.planner.dto.TripUpdateRequest;
 import com.travel.planner.exception.ResourceNotFoundException;
+import com.travel.planner.exception.ConcurrentTripUpdateException;
 import com.travel.planner.exception.UnauthorizedException;
 import com.travel.planner.repository.TripRepository;
 import com.travel.planner.security.AuthService;
@@ -97,6 +98,11 @@ public class TripService {
 
     /** 生成个性化行程：RAG/联网补充 -> LLM 结构化 JSON -> 坐标与节点规范化 -> 可行性校验与 1 轮自愈 -> 落库及初版快照。 */
     public TripResult generate(TripRequest request) {
+        return generate(request, true);
+    }
+
+    /** 生成个性化行程（persist=false 时供离线评测使用，不写入用户真实 trip 表）。 */
+    public TripResult generate(TripRequest request, boolean persist) {
         String ragQuery = request.destination() + " 旅游攻略 景点 美食 交通 " + joinInterests(request.interests());
         String ragContext = request.useRag()
                 ? ragService.retrieveContext(ragQuery, 600, request.destination())
@@ -151,7 +157,7 @@ public class TripService {
             warnings.add(0, "行程生成异常：模型输出未通过结构化校验，当前为兜底文本，请勿直接作为正式行程使用。");
         }
         TripPlan validated = enriched.withWarnings(warnings);
-        String id = persistForCurrentUserOrGuest(validated, "initial");
+        String id = persist ? persistForCurrentUserOrGuest(validated, "initial") : ("eval-" + TripStore.newId());
         return new TripResult(id, validated, parsed.raw());
     }
 
@@ -210,15 +216,20 @@ public class TripService {
         if (tripRepository.existsById(guestId)) {
             throw new ForbiddenException("该行程已归属某个账号，无法认领");
         }
-        TripPlan guestPlan = tripStore.get(guestId);
-        TripPlan normalized = normalizeAndEnrich(guestPlan);
+        TripPlan guestPlan = tripStore.take(guestId)
+                .orElseThrow(() -> new ResourceNotFoundException("行程不存在或已过期"));
         String newId = TripStore.newId();
-        inTransaction(() -> {
-            tripRepository.save(newId, uid, normalized);
-            safeSaveInitialRevision(newId, normalized, "claimed from guest");
-            return null;
-        });
-        tripStore.remove(guestId);
+        try {
+            TripPlan normalized = normalizeAndEnrich(guestPlan);
+            inTransaction(() -> {
+                tripRepository.save(newId, uid, normalized);
+                safeSaveInitialRevision(newId, normalized, "claimed from guest");
+                return null;
+            });
+        } catch (RuntimeException e) {
+            tripStore.restore(guestId, guestPlan);
+            throw e;
+        }
         return getDetail(newId);
     }
 
@@ -228,18 +239,22 @@ public class TripService {
      */
     public TripDetailVO updateOwned(String id, TripUpdateRequest req) {
         long uid = requireUserId();
-        TripPlan existing = tripRepository.findOwned(id, uid)
-                .orElseThrow(() -> notFoundOrForbidden(id));
-        TripPlan prepared = prepareEditedPlan(req.plan(), existing, req.shouldRecalculateBudget());
+        if (req.expectedVersion() == null || req.expectedVersion() < 0) {
+            throw new IllegalArgumentException("缺少有效行程版本号，请刷新后重试");
+        }
         String note = (req.note() == null || req.note().isBlank()) ? "manual edit" : "manual: " + req.note().trim();
 
         inTransaction(() -> {
-            tripRepository.lockOwnedForUpdate(id, uid)
+            TripPlan existing = tripRepository.lockOwnedForUpdate(id, uid)
                     .orElseThrow(() -> new ForbiddenException("无权访问该行程"));
+            int currentVersion = tripRepository.maxVersion(id);
+            if (currentVersion != req.expectedVersion()) {
+                throw new ConcurrentTripUpdateException();
+            }
+            TripPlan prepared = prepareEditedPlan(req.plan(), existing, req.shouldRecalculateBudget());
             tripRepository.applyRevision(id, prepared);
-            int nextVersion = tripRepository.maxVersion(id) + 1;
-            tripRepository.saveRevision(id, nextVersion, prepared, note);
-            return nextVersion;
+            tripRepository.saveRevision(id, currentVersion + 1, prepared, note);
+            return currentVersion + 1;
         });
         return getDetail(id);
     }
@@ -247,6 +262,9 @@ public class TripService {
     /** 将收藏地点/景点快速追加到指定行程的某一天某时段，自动补坐标与预算重算并记录新版本。 */
     public TripDetailVO appendItemToDay(String tripId, TripItemAppendRequest req) {
         long uid = requireUserId();
+        if (req.expectedVersion() == null || req.expectedVersion() < 0) {
+            throw new IllegalArgumentException("缺少有效行程版本号，请刷新后重试");
+        }
         TripPlan existing = tripRepository.findOwned(tripId, uid)
                 .orElseThrow(() -> notFoundOrForbidden(tripId));
         int targetDay = req.dayIndex() == null ? 1 : Math.max(1, Math.min(15, req.dayIndex()));
@@ -290,7 +308,7 @@ public class TripService {
                 existing.tips(), false, existing.warnings(), existing.startDate(),
                 existing.budgetLimit(), existing.budgetPerPerson(), existing.pace(), existing.interests()
         );
-        return updateOwned(tripId, new TripUpdateRequest(updatedPlan, "加入地点：" + req.title().trim(), true));
+        return updateOwned(tripId, new TripUpdateRequest(updatedPlan, "加入地点：" + req.title().trim(), true, req.expectedVersion()));
     }
 
     private static int parseStartMinutes(String time) {
@@ -587,7 +605,20 @@ public class TripService {
 
     /** 重命名我的行程（同步更新 trip.title 与 plan_json.title）。 */
     public boolean renameMine(String id, String title) {
-        return tripRepository.renameOwned(id, requireUserId(), title);
+        long uid = requireUserId();
+        return inTransaction(() -> {
+            TripPlan current = tripRepository.lockOwnedForUpdate(id, uid).orElse(null);
+            if (current == null) return false;
+            String safeTitle = title == null ? "" : title.trim();
+            TripPlan renamed = new TripPlan(safeTitle, current.destination(), current.days(), current.travelers(),
+                    current.budgetEstimate(), current.summary(), current.dayPlans(), current.budgetBreakdown(),
+                    current.tips(), current.degraded(), current.warnings(), current.startDate(), current.budgetLimit(),
+                    current.budgetPerPerson(), current.pace(), current.interests());
+            if (!tripRepository.renameOwned(id, uid, safeTitle)) return false;
+            int nextVersion = tripRepository.maxVersion(id) + 1;
+            tripRepository.saveRevision(id, nextVersion, renamed, "renamed");
+            return true;
+        });
     }
 
     /** 从数据库按 owner 读取行程（我的行程回看）。 */

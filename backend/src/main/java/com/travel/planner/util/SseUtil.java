@@ -49,12 +49,30 @@ public final class SseUtil {
             return false;
         }
         try {
-            emitter.send(SseEmitter.event().name(event).data(payload));
+            synchronized (emitter) {
+                emitter.send(SseEmitter.event().name(event).data(payload));
+            }
             return true;
         } catch (Exception e) {
             // 客户端已断开或连接超时：记 debug 日志并把失败返回给调用方，由调用方决定是否终止循环。
             // 此处不主动 complete()，连接释放仍由调用方或容器超时负责
             log.debug("SSE 事件 [{}] 推送失败（客户端可能已断开）: {}", event, e.toString());
+            return false;
+        }
+    }
+
+    /** 发送心跳注释帧（与 send 共享同一 emitter 监视器锁，防止多线程并发写损坏流）。 */
+    public static boolean sendHeartbeat(SseEmitter emitter) {
+        if (emitter == null) {
+            return false;
+        }
+        try {
+            synchronized (emitter) {
+                emitter.send(SseEmitter.event().comment("hb"));
+            }
+            return true;
+        } catch (Exception e) {
+            log.debug("SSE 心跳推送失败（客户端可能已断开）: {}", e.toString());
             return false;
         }
     }

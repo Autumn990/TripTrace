@@ -53,7 +53,7 @@ public class EvaluationService {
             int warn = -1;
             double complete = 0;
             try {
-                TripService.TripResult r = tripService.generate(req);
+                TripService.TripResult r = tripService.generate(req, false);
                 TripPlan p = r.plan();
                 List<String> warnings = validationService.validate(p, req.budget(), true);
                 warn = warnings.size();

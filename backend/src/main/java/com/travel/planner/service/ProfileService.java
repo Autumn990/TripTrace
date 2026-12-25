@@ -150,6 +150,9 @@ public class ProfileService {
         if (s.isEmpty()) {
             return null;
         }
+        if (MediaStorageService.isSafeMediaUrl(s)) {
+            return s;
+        }
         if (SAFE_DATA_IMAGE.matcher(s).matches()) {
             if (s.length() > 380_000) {
                 throw new IllegalArgumentException("头像图片编码过大，请选择更小的图片");

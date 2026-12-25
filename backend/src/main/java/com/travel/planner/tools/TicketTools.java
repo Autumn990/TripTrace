@@ -6,14 +6,23 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.Locale;
+import javax.imageio.ImageIO;
 
 /**
  * 票价/实时信息联网抓取工具（LLM Tool Calling）。
@@ -30,6 +39,92 @@ public class TicketTools {
     private static final String USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
     private static final int MAX_REDIRECTS = 3;
+    private static final HttpClient SAFE_IMAGE_CLIENT = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(4))
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build();
+
+    /**
+     * 安全下载公网图片：逐跳校验 SSRF（禁用自动重定向）+ 流式字节上限防 OOM + ImageIO 魔数校验。
+     *
+     * @param rawUrl   初始图片 URL
+     * @param maxBytes 允许的最大字节数
+     * @return 校验通过的合法图片字节
+     */
+    public static byte[] downloadPublicImage(String rawUrl, int maxBytes) throws IOException {
+        URI currentUri = validatePublicHttpUrl(rawUrl);
+        int limit = Math.max(1024, maxBytes);
+        for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            HttpRequest req = HttpRequest.newBuilder(currentUri)
+                    .header("User-Agent", USER_AGENT)
+                    .timeout(Duration.ofSeconds(6))
+                    .GET()
+                    .build();
+            HttpResponse<InputStream> resp;
+            try {
+                resp = SAFE_IMAGE_CLIENT.send(req, HttpResponse.BodyHandlers.ofInputStream());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("图片下载被中断", e);
+            }
+            int status = resp.statusCode();
+            try (InputStream in = resp.body()) {
+                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                    if (hop == MAX_REDIRECTS) {
+                        throw new IOException("图片重定向次数过多");
+                    }
+                    String location = resp.headers().firstValue("Location").orElse("");
+                    if (location.isBlank()) {
+                        throw new IOException("图片重定向缺少目标地址");
+                    }
+                    currentUri = validatePublicHttpUrl(currentUri.resolve(location.trim()).toString());
+                    continue;
+                }
+                if (status < 200 || status >= 300) {
+                    throw new IOException("HTTP " + status);
+                }
+                long contentLen = resp.headers().firstValueAsLong("Content-Length").orElse(-1L);
+                if (contentLen > limit) {
+                    throw new IOException("图片体积超出上限");
+                }
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int read;
+                int total = 0;
+                while ((read = in.read(buf)) != -1) {
+                    total += read;
+                    if (total > limit) {
+                        throw new IOException("图片体积超出上限");
+                    }
+                    baos.write(buf, 0, read);
+                }
+                byte[] bytes = baos.toByteArray();
+                if (bytes.length <= 1024) {
+                    throw new IOException("图片内容过小");
+                }
+                if (ImageIO.read(new ByteArrayInputStream(bytes)) == null) {
+                    throw new IOException("下载内容不是合法图片格式");
+                }
+                return bytes;
+            }
+        }
+        throw new IOException("图片下载失败");
+    }
+
+    /** 计算用于缓存文件名的 SHA-256 前 16 位十六进制摘要（避免 hashCode 碰撞）。 */
+    public static String sha256Prefix16(String input) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest((input == null ? "" : input).getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) {
+                sb.append(String.format("%02x", digest[i] & 0xFF));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 不可用", e);
+        }
+    }
 
     /**
      * 门票信息联网搜索：把关键词拼进 Bing 搜索 URL 并抓取结果页正文（真实抓取，价格随页面时效变化）。

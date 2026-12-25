@@ -6,7 +6,7 @@ window.App = window.App || {};
 /* ---------- Hash 路由 ---------- */
 App.ui = {};
 
-App.ui.routes = ["home", "destinations", "workspace", "community", "post-detail", "trips", "plan", "favorites", "settings", "admin"];
+App.ui.routes = ["home", "destinations", "workspace", "community", "post-detail", "trips", "plan", "favorites", "settings", "admin", "share", "join"];
 
 App.ui.routeAliases = {
   planner: "workspace",
@@ -64,14 +64,17 @@ App.ui.currentRoute = function currentRoute() {
 App.ui.applyRoute = function applyRoute(route) {
   const loc = App.ui.parseLocation();
   let activeRoute = route || loc.route;
-  const isAdmin = App.state?.username === "admin";
-  if (isAdmin && !String(activeRoute).startsWith("admin")) {
-    location.hash = "#/admin/overview";
-    return;
-  }
-  if (!isAdmin && String(activeRoute).startsWith("admin")) {
-    location.hash = "#/home";
-    return;
+  const authPending = !!(App.state?.token && !App.state?.username);
+  const isAdmin = App.state?.role === "ADMIN" || App.state?.username === "admin";
+  if (!authPending) {
+    if (isAdmin && !String(activeRoute).startsWith("admin") && activeRoute !== "share") {
+      location.hash = "#/admin/overview";
+      return;
+    }
+    if (!isAdmin && String(activeRoute).startsWith("admin")) {
+      location.hash = "#/home";
+      return;
+    }
   }
   const navKey = App.ui.navGroupMap[activeRoute] || "home";
   document.querySelectorAll(".view").forEach((v) => {
@@ -492,10 +495,27 @@ App.ui.costPanel = function costPanel(plan) {
     }
   }
   if (plan.budgetLimit != null && plan.budgetEstimate != null) {
-    const diff = Math.round(Number(plan.budgetLimit) - Number(plan.budgetEstimate));
+    const parsePeople = (t) => {
+      const s = String(t || "").trim();
+      if (!s) return 1;
+      const nums = s.match(/\d+/g);
+      if (nums && nums.length) return Math.min(20, nums.reduce((a, b) => a + parseInt(b, 10), 0) || 1);
+      if (s.includes("三")) return 3;
+      if (s.includes("四")) return 4;
+      if (s.includes("两") || s.includes("双") || s.includes("情侣")) return 2;
+      return 1;
+    };
+    const people = parsePeople(plan.travelers);
+    const perPerson = plan.budgetPerPerson !== false;
+    const totalLimit = Math.round(Number(plan.budgetLimit) * (perPerson ? people : 1));
+    const estimate = Math.round(Number(plan.budgetEstimate));
+    const diff = totalLimit - estimate;
     const over = diff < 0;
+    const limitLabel = perPerson && people > 1
+      ? `设定上限 ¥${App.esc(totalLimit)}（人均 ¥${App.esc(plan.budgetLimit)} × ${people} 人）`
+      : `设定上限 ¥${App.esc(totalLimit)}`;
     html += `<div class="${over ? "risk-block" : "tips-block"}"><b>预算对比</b>
-      <p class="num" style="margin-top:var(--space-2)">设定上限 ¥${App.esc(plan.budgetLimit)} · 当前预估 ¥${App.esc(plan.budgetEstimate)}（${over ? `超出约 ¥${Math.abs(diff)}，建议在「调整方案」中压缩住宿或餐饮` : `仍在预算内，结余约 ¥${diff}`}）</p>
+      <p class="num" style="margin-top:var(--space-2)">${limitLabel} · 当前预估总计 ¥${App.esc(estimate)}（${over ? `超出约 ¥${Math.abs(diff)}，建议在「调整方案」中压缩住宿或餐饮` : `仍在预算内，结余约 ¥${diff}`}）</p>
     </div>`;
   }
   if (plan.tips && plan.tips.length) {
@@ -760,8 +780,9 @@ App.ui.renderGeoPlot = function renderGeoPlot(points, city, fallbackUrl) {
 /* ---------- 头像与 3 列社区帖子卡片 (旅游社区.png) ---------- */
 
 App.ui.avatarInner = function avatarInner(avatarUrl, name) {
-  if (avatarUrl) {
-    return `<img class="avatar-img" src="${App.esc(avatarUrl)}" alt="${App.esc(name || "用户头像")}">`;
+  const safe = App.safeUrl ? App.safeUrl(avatarUrl) : String(avatarUrl || "");
+  if (safe) {
+    return `<img class="avatar-img" src="${App.esc(safe)}" alt="${App.esc(name || "用户头像")}">`;
   }
   const ch = String(name || "").trim().charAt(0).toUpperCase();
   if (ch) return `<span>${App.esc(ch)}</span>`;
@@ -773,7 +794,8 @@ App.ui.postCard = function postCard(post, opts = {}) {
   const plan = post.tripPlan;
   const planDays = plan ? ((plan.dayPlans && plan.dayPlans.length) || plan.days || 0) : 0;
   const images = Array.isArray(post.images) ? post.images.filter(Boolean) : [];
-  const cover = images[0] || App.covers.get("post", post.id) || App.ui.destCover(post.destination || plan?.destination || post.title);
+  const rawCover = images[0] || App.covers.get("post", post.id) || App.ui.destCover(post.destination || plan?.destination || post.title);
+  const cover = App.safeUrl ? App.safeUrl(rawCover, App.ui.destCover(post.destination || plan?.destination || post.title)) : rawCover;
   const isPrivate = String(post.visibility || "").toUpperCase() === "PRIVATE";
   const topBadge = planDays ? `${planDays}天 · ${plan.pace || "规划"}` : (isPrivate ? "私密笔记" : (post.destination || "游记"));
 
@@ -788,7 +810,7 @@ App.ui.postCard = function postCard(post, opts = {}) {
         <p class="comm-card-excerpt">${App.esc(post.content || "")}</p>
         <div class="comm-card-metrics num">
           <span class="comm-card-metric is-like"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg>${App.esc(post.likesCount ?? 0)}</span>
-          <span class="comm-card-metric is-fav"><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg>${App.esc(post.favoritesCount ?? post.likesCount ?? 0)}</span>
+          <span class="comm-card-metric is-fav"><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg>${App.esc(post.favoritesCount ?? 0)}</span>
           ${isPrivate ? `<span class="hint">仅自己可见</span>` : ""}
         </div>
         <div class="comm-card-actions-split">
@@ -828,58 +850,6 @@ App.ui.postCard = function postCard(post, opts = {}) {
   </article>`;
 };
 
-App.ui.postDetail = function postDetail(post) {
-  const authorName = post.authorDisplayName || post.authorUsername || "旅友";
-  const plan = post.tripPlan;
-  const isPrivate = String(post.visibility || "").toUpperCase() === "PRIVATE";
-  const budgetHtml = plan ? App.ui.budgetCard(plan) : "";
-
-  return `<div class="post-detail">
-    <div class="post-detail-top">
-      <button class="post-author-btn" type="button" data-open-author="${App.esc(post.authorUsername)}">
-        <span class="post-avatar">${App.ui.avatarInner(post.authorAvatarUrl, authorName)}</span>
-        <span class="post-author-meta">
-          <span class="post-author-name">${App.esc(authorName)}</span>
-          ${post.authorSignature ? `<span class="post-author-sig">${App.esc(post.authorSignature)}</span>` : ""}
-        </span>
-      </button>
-      <button id="btnPostDetailClose" class="icon-btn" type="button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
-    </div>
-
-    <div class="post-detail-meta">
-      ${post.destination ? `<span class="tag">${App.esc(post.destination)}</span>` : ""}
-      ${isPrivate ? `<span class="status-chip"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>仅自己可见</span>` : `<span class="status-chip on">公开分享</span>`}
-      ${post.createdAt ? `<time class="post-time num">发布于 ${App.esc(App.ui.fmtDate(post.createdAt))}</time>` : ""}
-    </div>
-
-    <h2 class="post-detail-title">${App.esc(post.title)}</h2>
-    <div class="post-detail-content">${App.esc(post.content || "")}</div>
-
-    ${plan ? `<div class="post-detail-trip">
-      <div class="post-detail-trip-head">
-        <div>
-          <h3 class="card-title"><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg>${App.esc(plan.title || "附带的旅行规划")}</h3>
-          <p class="hint num">${App.esc(plan.destination || "")} · ${(plan.dayPlans || []).length} 天${plan.travelers ? " · " + App.esc(plan.travelers) : ""}</p>
-        </div>
-        <button id="btnDetailCloneTrip" class="btn primary small" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg> 保存为我的行程</button>
-      </div>
-      ${budgetHtml ? `<div class="post-detail-budget">${budgetHtml}</div>` : ""}
-      <div class="post-detail-timeline">${App.ui.timeline(plan)}</div>
-    </div>` : ""}
-
-    <div class="auth-actions">
-      <button id="btnDetailLike" class="btn small dialog-foot-left${post.likedByMe ? " active-like" : ""}" type="button">
-        <svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg>
-        <span class="num">赞 (${App.esc(post.likesCount ?? 0)})</span>
-      </button>
-      ${post.isMine ? `
-        <button id="btnDetailEdit" class="btn small" type="button">编辑</button>
-        <button id="btnDetailDelete" class="btn small danger" type="button">删除</button>
-      ` : ""}
-    </div>
-  </div>`;
-};
-
 /* ---------- 分享二维码与高清长图海报绘制 ---------- */
 
 App.ui.drawQrCanvas = function drawQrCanvas(canvas, text) {
@@ -889,49 +859,29 @@ App.ui.drawQrCanvas = function drawQrCanvas(canvas, text) {
   const cs = getComputedStyle(document.documentElement);
   const dark = cs.getPropertyValue("--color-neutral-900").trim() || cs.getPropertyValue("--color-text").trim();
   const light = cs.getPropertyValue("--color-neutral-0").trim() || cs.getPropertyValue("--color-card").trim();
-  const size = canvas.width || 76;
-  const n = 21;
-  const pad = 4;
-  const cell = (size - pad * 2) / n;
+  const size = canvas.width || 112;
   ctx.fillStyle = light;
   ctx.fillRect(0, 0, size, size);
-
-  const grid = Array.from({ length: n }, () => new Array(n).fill(false));
-  const finder = (ox, oy) => {
-    for (let y = 0; y < 7; y++) {
-      for (let x = 0; x < 7; x++) {
-        const edge = x === 0 || x === 6 || y === 0 || y === 6;
-        const inner = x >= 2 && x <= 4 && y >= 2 && y <= 4;
-        grid[oy + y][ox + x] = edge || inner;
-      }
-    }
-  };
-  finder(0, 0);
-  finder(n - 7, 0);
-  finder(0, n - 7);
-  for (let i = 8; i < n - 8; i++) {
-    grid[6][i] = i % 2 === 0;
-    grid[i][6] = i % 2 === 0;
+  if (!App.qr || typeof App.qr.encode !== "function") return;
+  let matrix;
+  try {
+    matrix = App.qr.encode(String(text || "https://triptrace.local"));
+  } catch {
+    return;
   }
-  const s = String(text || "travel");
-  let seed = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    seed ^= s.charCodeAt(i);
-    seed = Math.imul(seed, 16777619);
-  }
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      const inFinder = (x < 8 && y < 8) || (x >= n - 8 && y < 8) || (x < 8 && y >= n - 8) || x === 6 || y === 6;
-      if (inFinder) continue;
-      seed ^= (x * 73 + y * 139 + 17);
-      seed = Math.imul(seed, 16777619);
-      grid[y][x] = ((seed >>> 24) & 1) === 1;
-    }
-  }
+  const n = matrix.length;
+  const quiet = 2;
+  const cell = size / (n + quiet * 2);
   ctx.fillStyle = dark;
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
-      if (grid[y][x]) ctx.fillRect(pad + x * cell, pad + y * cell, Math.ceil(cell), Math.ceil(cell));
+      if (matrix[y][x]) {
+        const px = Math.floor((x + quiet) * cell);
+        const py = Math.floor((y + quiet) * cell);
+        const pw = Math.ceil((x + quiet + 1) * cell) - px;
+        const ph = Math.ceil((y + quiet + 1) * cell) - py;
+        ctx.fillRect(px, py, pw, ph);
+      }
     }
   }
 };
@@ -1056,10 +1006,18 @@ App.ui.downloadSharePoster = function downloadSharePoster(plan, shareUrl) {
 
 App.ui.renderBudgetLedger = function renderBudgetLedger(ledger, dayFilter = 0) {
   if (!ledger) return App.ui.loadingState("正在加载预算与费用明细…");
-  const planned = Math.round(ledger.plannedBudget || 0);
-  const total = Math.round(ledger.totalExpense || 0);
-  const perPerson = Math.round(ledger.perPersonExpense || 0);
-  const remaining = Math.round(ledger.remainingBudget || 0);
+  const fmtMoney = (v) => {
+    const num = Number(v || 0);
+    if (!Number.isFinite(num)) return "0";
+    const fixed = num.toFixed(2);
+    const trimmed = fixed.endsWith(".00") ? fixed.slice(0, -3) : fixed;
+    const [intPart, decPart] = trimmed.split(".");
+    return Number(intPart).toLocaleString() + (decPart ? "." + decPart : "");
+  };
+  const planned = Number(ledger.plannedBudget || 0);
+  const total = Number(ledger.totalExpense || 0);
+  const perPerson = Number(ledger.perPersonExpense || 0);
+  const remaining = Number(ledger.remainingBudget || 0);
   const over = remaining < 0;
   const usagePct = Number(ledger.budgetUsagePercent || 0).toFixed(1);
 
@@ -1089,7 +1047,7 @@ App.ui.renderBudgetLedger = function renderBudgetLedger(ledger, dayFilter = 0) {
     return `<div class="budget-cat-row">
       <div class="budget-cat-head">
         <span class="budget-cat-name"><svg class="icon is-${info.seg}" aria-hidden="true"><use href="#${info.icon}"/></svg>${App.esc(s.category)}</span>
-        <span class="budget-cat-nums num"><strong>¥${App.esc(Math.round(s.amount))}</strong><span>${Number(s.percent || 0).toFixed(1)}%</span></span>
+        <span class="budget-cat-nums num"><strong>¥${App.esc(fmtMoney(s.amount))}</strong><span>${Number(s.percent || 0).toFixed(1)}%</span></span>
       </div>
       <div class="budget-bar-track"><span class="budget-bar-fill is-${info.seg}" style="width:${w}%"></span></div>
     </div>`;
@@ -1108,23 +1066,24 @@ App.ui.renderBudgetLedger = function renderBudgetLedger(ledger, dayFilter = 0) {
 
   const ledgerListHtml = grouped.size
     ? Array.from(grouped.entries()).sort((a, b) => a[0] - b[0]).map(([dayIdx, rows]) => {
-      const subTotal = Math.round(rows.reduce((s, r) => s + Number(r.amount || 0), 0));
+      const subTotal = rows.reduce((s, r) => s + Math.round(Number(r.amount || 0) * 100), 0) / 100;
       const dateStr = rows.find((r) => r.expenseDate)?.expenseDate || "";
       return `<div class="expense-day-group">
         <div class="expense-day-head num">
           <span>Day ${App.esc(dayIdx)}${dateStr ? ` · ${App.esc(dateStr)}` : ""}</span>
-          <span class="expense-day-sub">（小计 ¥${App.esc(subTotal.toLocaleString())}）</span>
+          <span class="expense-day-sub">（小计 ¥${App.esc(fmtMoney(subTotal))}）</span>
         </div>
         <div class="expense-day-rows">
           ${rows.map((r) => {
             const info = catClsMap[r.category] || catClsMap["其他开销"];
+            const splitBadge = r.payerName ? ` · ${r.payerName}付款${r.splitMembers ? `（AA: ${r.splitMembers}）` : ""}` : "";
             return `<div class="expense-row" data-exp-id="${App.esc(r.id)}">
               <div class="expense-row-main">
                 <span class="expense-row-title">${App.esc(r.title)}</span>
-                ${r.note ? `<span class="expense-row-note">${App.esc(r.note)}</span>` : ""}
+                ${(r.note || splitBadge) ? `<span class="expense-row-note">${App.esc((r.note || "") + splitBadge)}</span>` : ""}
               </div>
               <span class="expense-cat-pill ${info.pill}">${App.esc(r.category)}</span>
-              <span class="expense-row-amount num">¥${App.esc(Math.round(r.amount).toLocaleString())}</span>
+              <span class="expense-row-amount num">¥${App.esc(fmtMoney(r.amount))}</span>
               <div class="expense-row-actions">
                 <button class="icon-btn" type="button" data-exp-edit="${App.esc(r.id)}" aria-label="编辑消费"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button>
                 <button class="icon-btn danger" type="button" data-exp-del="${App.esc(r.id)}" aria-label="删除消费"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
@@ -1144,22 +1103,22 @@ App.ui.renderBudgetLedger = function renderBudgetLedger(ledger, dayFilter = 0) {
     <div class="budget-kpi-grid">
       <div class="card budget-kpi-card">
         <div class="budget-kpi-label"><svg class="icon" aria-hidden="true"><use href="#i-wallet"/></svg>计划总预算</div>
-        <div class="budget-kpi-val num">¥${App.esc(planned.toLocaleString())}</div>
+        <div class="budget-kpi-val num">¥${App.esc(fmtMoney(planned))}</div>
         <div class="budget-kpi-sub">已设定目标预算</div>
       </div>
       <div class="card budget-kpi-card">
         <div class="budget-kpi-label"><svg class="icon is-accent" aria-hidden="true"><use href="#i-compass"/></svg>预计总花费</div>
-        <div class="budget-kpi-val is-accent num">¥${App.esc(total.toLocaleString())}</div>
+        <div class="budget-kpi-val is-accent num">¥${App.esc(fmtMoney(total))}</div>
         <div class="budget-kpi-sub num">预算使用率 ${App.esc(usagePct)}%</div>
       </div>
       <div class="card budget-kpi-card">
         <div class="budget-kpi-label"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg>人均花费</div>
-        <div class="budget-kpi-val num">¥${App.esc(perPerson.toLocaleString())}</div>
-        <div class="budget-kpi-sub num">基于 ${App.esc(ledger.travelersCount || 2)} 人同行计算</div>
+        <div class="budget-kpi-val num">¥${App.esc(fmtMoney(perPerson))}</div>
+        <div class="budget-kpi-sub num">基于 ${App.esc(ledger.travelersCount || 1)} 人同行计算</div>
       </div>
       <div class="card budget-kpi-card">
         <div class="budget-kpi-label"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>${over ? "预算超支" : "剩余可用"}</div>
-        <div class="budget-kpi-val num${over ? " is-danger" : ""}">¥${App.esc(Math.abs(remaining).toLocaleString())}</div>
+        <div class="budget-kpi-val num${over ? " is-danger" : ""}">¥${App.esc(fmtMoney(Math.abs(remaining)))}</div>
         <div class="budget-kpi-sub">${over ? "已超出目标预算，建议适当调整" : "费用充足，处于安全区间"}</div>
       </div>
     </div>
@@ -1168,7 +1127,7 @@ App.ui.renderBudgetLedger = function renderBudgetLedger(ledger, dayFilter = 0) {
       <div class="card budget-breakdown-card">
         <div class="card-head-row">
           <h2 class="card-title"><svg class="icon" aria-hidden="true"><use href="#i-compass"/></svg>费用分类占比</h2>
-          <span class="hint num">共计 ¥${App.esc(total.toLocaleString())}</span>
+          <span class="hint num">共计 ¥${App.esc(fmtMoney(total))}</span>
         </div>
         <div class="budget-gauge-wrap">
           <svg class="budget-gauge-svg" viewBox="0 0 160 92" aria-hidden="true">
@@ -1177,7 +1136,7 @@ App.ui.renderBudgetLedger = function renderBudgetLedger(ledger, dayFilter = 0) {
           </svg>
           <div class="budget-gauge-center">
             <span class="budget-gauge-sub">总花费</span>
-            <span class="budget-gauge-num num">¥${App.esc(total.toLocaleString())}</span>
+            <span class="budget-gauge-num num">¥${App.esc(fmtMoney(total))}</span>
           </div>
         </div>
         <div class="budget-cat-list">${catRowsHtml}</div>
@@ -1185,6 +1144,14 @@ App.ui.renderBudgetLedger = function renderBudgetLedger(ledger, dayFilter = 0) {
           <svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg>
           <span>${App.esc(ledger.smartAdvice || "")}</span>
         </div>
+        ${(ledger.settlements && ledger.settlements.length) ? `
+          <div style="margin-top:var(--space-3);padding:var(--space-3);border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-page)">
+            <div style="font-size:var(--font-size-caption);font-weight:var(--font-weight-medium);margin-bottom:6px">AA 最小转账结算</div>
+            ${ledger.settlements.map((s) => `<div class="num" style="font-size:var(--font-size-caption);display:flex;justify-content:space-between;padding:2px 0">
+              <span>${App.esc(s.from)} → ${App.esc(s.to)}</span>
+              <strong>¥${App.esc(fmtMoney(s.amount))}</strong>
+            </div>`).join("")}
+          </div>` : ""}
       </div>
 
       <div class="card budget-ledger-card">
@@ -1205,18 +1172,23 @@ App.ui.renderBudgetLedger = function renderBudgetLedger(ledger, dayFilter = 0) {
 
 App.ui.renderPostPage = function renderPostPage(post, comments = []) {
   const authorName = post.authorDisplayName || post.authorUsername || "旅友";
-  const images = Array.isArray(post.images) && post.images.length
+  const rawImages = Array.isArray(post.images) && post.images.length
     ? post.images.filter(Boolean)
     : (App.covers.get("post", post.id) ? [App.covers.get("post", post.id)] : []);
+  const images = rawImages.map((u) => (App.safeUrl ? App.safeUrl(u) : u)).filter(Boolean);
   const cover = images[0] || "";
   const plan = post.tripPlan;
   const paragraphs = String(post.content || "").split(/\n+/).filter((p) => p.trim());
+  const formatInline = (raw) => App.esc(raw).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   const formattedBody = paragraphs.map((p) => {
     const trimmed = p.trim();
     if (/^(\[Day\s*\d+|【|##)/i.test(trimmed)) {
-      return `<h3 class="post-article-heading">${App.esc(trimmed.replace(/^##\s*/, ""))}</h3>`;
+      return `<h3 class="post-article-heading">${formatInline(trimmed.replace(/^##\s*/, ""))}</h3>`;
     }
-    return `<p>${App.esc(trimmed)}</p>`;
+    if (/^[-*•]\s+/.test(trimmed)) {
+      return `<p style="padding-left:16px">· ${formatInline(trimmed.replace(/^[-*•]\s+/, ""))}</p>`;
+    }
+    return `<p>${formatInline(trimmed)}</p>`;
   }).join("");
 
   const dayTimelineHtml = plan && (plan.dayPlans || []).length
@@ -1247,7 +1219,7 @@ App.ui.renderPostPage = function renderPostPage(post, comments = []) {
             <svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg>
             <span class="num">${App.esc(c.likesCount || 0)}</span>
           </button>
-          ${c.isMine ? `<button class="icon-btn danger" type="button" data-cmt-del="${App.esc(c.id)}" aria-label="删除评论"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>` : ""}
+          ${c.isMine ? `<button class="icon-btn danger" type="button" data-cmt-del="${App.esc(c.id)}" aria-label="删除评论"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>` : `<button class="btn small ghost" type="button" data-cmt-report="${App.esc(c.id)}">举报</button>`}
         </div>
       </div>`).join("")
     : `<p class="hint" style="padding:var(--space-3) 0">暂无评论，快来分享你的看法吧。</p>`;
@@ -1270,7 +1242,7 @@ App.ui.renderPostPage = function renderPostPage(post, comments = []) {
         ${post.isMine ? `
           <button id="btnPostPageEdit" class="btn small" type="button">编辑</button>
           <button id="btnPostPageDelete" class="btn small danger" type="button">删除</button>
-        ` : ""}
+        ` : `<button id="btnPostPageReport" class="btn small ghost" type="button">举报</button>`}
       </div>
     </div>
 
@@ -1330,7 +1302,7 @@ App.ui.renderPostPage = function renderPostPage(post, comments = []) {
               <span class="fav-cat-pill num">${App.esc(post.cloneCount ?? 0)} 人复刻</span>
             </div>
             <h3 class="post-linked-title">${App.esc(plan.title || (plan.destination + "行程"))}</h3>
-            <p class="hint num">${plan.budgetEstimate != null ? `人均 ¥${App.esc(Math.round(plan.budgetEstimate))} · ` : ""}${App.esc(plan.travelers || "2人同行")}${plan.pace ? " · " + App.esc(plan.pace) : ""}</p>
+            <p class="hint num">${plan.budgetEstimate != null ? `预估总预算 ¥${App.esc(Math.round(plan.budgetEstimate))} · ` : ""}${App.esc(plan.travelers || "2人同行")}${plan.pace ? " · " + App.esc(plan.pace) : ""}</p>
             ${dayTimelineHtml}
             <div class="post-linked-actions">
               <button id="btnPostPageRemix" class="btn primary block" type="button"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg> 一键复刻同款行程</button>
@@ -1346,7 +1318,8 @@ App.ui.renderPostPage = function renderPostPage(post, comments = []) {
 /* ---------- 收藏地点右侧滑出抽屉 ---------- */
 
 App.ui.renderFavoriteDrawer = function renderFavoriteDrawer(fav, trips = [], geo = null) {
-  const cover = App.covers.get("fav", fav.id) || fav.image || App.ui.destCover(fav.dest || fav.location || fav.name);
+  const rawCover = App.covers.get("fav", fav.id) || fav.image || App.ui.destCover(fav.dest || fav.location || fav.name);
+  const cover = App.safeUrl ? App.safeUrl(rawCover, App.ui.destCover(fav.dest || fav.location || fav.name)) : rawCover;
   const lng = fav.lng ?? geo?.lng ?? null;
   const lat = fav.lat ?? geo?.lat ?? null;
   const activeTrip = trips[0] || null;

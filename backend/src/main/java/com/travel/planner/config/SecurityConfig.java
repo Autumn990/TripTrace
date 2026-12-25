@@ -41,9 +41,10 @@ public class SecurityConfig {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        // 静态资源与免登录只读分享页 / 只读分享 JSON
+                        // 静态资源与免登录只读分享页 / 只读分享 JSON / PWA 清单与 SW / 受控图片读取
                         .requestMatchers(HttpMethod.GET, "/", "/index.html", "/favicon.ico", "/error",
-                                "/css/**", "/js/**", "/img/**", "/share/*", "/api/share/*").permitAll()
+                                "/manifest.webmanifest", "/sw.js",
+                                "/css/**", "/js/**", "/img/**", "/share/*", "/api/share/*", "/api/media/*").permitAll()
                         // 认证公开端点：图形验证码 / 注册 / 登录 / 找回密码
                         .requestMatchers(HttpMethod.GET, "/api/auth/captcha", "/api/auth/security-question").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login", "/api/auth/reset-password").permitAll()
@@ -62,14 +63,20 @@ public class SecurityConfig {
                                 "/api/posts/mine", "/api/posts/mine/**").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/trips").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/trips", "/api/trips/claim/*",
+                                "/api/trips/join/*",
                                 "/api/trips/*/items", "/api/trips/*/expenses",
+                                "/api/trips/*/optimize-route", "/api/trips/*/checklist", "/api/trips/*/invite",
                                 "/api/trips/*/revise", "/api/trips/*/revisions/**", "/api/trips/*/share",
+                                "/api/media/upload",
+                                "/api/auth/change-password", "/api/auth/delete-account",
                                 "/api/workspace/draft/*/save", "/api/workspace/from-trip/*",
                                 "/api/workspace/from-template/*", "/api/workspace/from-post/*").authenticated()
-                        .requestMatchers(HttpMethod.GET, "/api/trips/*/expenses").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/trips/*/expenses", "/api/trips/*/checklist",
+                                "/api/trips/*/members", "/api/workspace/draft-by-conversation/*").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/trips/*", "/api/trips/*/expenses/*").authenticated()
-                        .requestMatchers(HttpMethod.PATCH, "/api/trips/*").authenticated()
-                        .requestMatchers(HttpMethod.DELETE, "/api/trips/*", "/api/trips/*/share", "/api/trips/*/expenses/*").authenticated()
+                        .requestMatchers(HttpMethod.PATCH, "/api/trips/*", "/api/trips/*/checklist/*").authenticated()
+                        .requestMatchers(HttpMethod.DELETE, "/api/trips/*", "/api/trips/*/share",
+                                "/api/trips/*/expenses/*", "/api/trips/*/checklist/*", "/api/trips/*/members/*").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/trips/*/revisions").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/auth/security-question", "/api/posts", "/api/posts/**").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/posts/**").authenticated()

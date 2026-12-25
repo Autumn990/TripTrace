@@ -38,6 +38,7 @@ public class TravelPostRepository {
             boolean likedByMe,
             int commentsCount,
             int cloneCount,
+            int favoritesCount,
             boolean favoritedByMe,
             boolean isMine,
             OffsetDateTime createdAt,
@@ -45,12 +46,23 @@ public class TravelPostRepository {
     ) {
         public PostView(String id, long authorId, String authorUsername, String authorDisplayName,
                         String authorAvatarUrl, String authorSignature, String title, String destination,
+                        String content, String tripId, TripPlan tripPlan, List<String> images,
+                        String visibility, int likesCount, boolean likedByMe, int commentsCount,
+                        int cloneCount, boolean favoritedByMe, boolean isMine,
+                        OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+            this(id, authorId, authorUsername, authorDisplayName, authorAvatarUrl, authorSignature,
+                    title, destination, content, tripId, tripPlan, images, visibility, likesCount,
+                    likedByMe, commentsCount, cloneCount, 0, favoritedByMe, isMine, createdAt, updatedAt);
+        }
+
+        public PostView(String id, long authorId, String authorUsername, String authorDisplayName,
+                        String authorAvatarUrl, String authorSignature, String title, String destination,
                         String content, String tripId, TripPlan tripPlan, String visibility,
                         int likesCount, boolean likedByMe, boolean isMine,
                         OffsetDateTime createdAt, OffsetDateTime updatedAt) {
             this(id, authorId, authorUsername, authorDisplayName, authorAvatarUrl, authorSignature,
                     title, destination, content, tripId, tripPlan, List.of(), visibility,
-                    likesCount, likedByMe, 0, 0, false, isMine, createdAt, updatedAt);
+                    likesCount, likedByMe, 0, 0, 0, false, isMine, createdAt, updatedAt);
         }
     }
 
@@ -65,6 +77,7 @@ public class TravelPostRepository {
                    EXISTS(SELECT 1 FROM travel_post_like l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
                    (SELECT count(*) FROM travel_post_comment c WHERE c.post_id = p.id) AS comments_count,
                    p.clone_count,
+                   (SELECT count(*) FROM travel_post_favorite f2 WHERE f2.post_id = p.id) AS favorites_count,
                    EXISTS(SELECT 1 FROM travel_post_favorite f WHERE f.post_id = p.id AND f.user_id = ?) AS favorited_by_me,
                    p.created_at, p.updated_at
             FROM travel_post p
@@ -83,6 +96,7 @@ public class TravelPostRepository {
                    EXISTS(SELECT 1 FROM travel_post_like l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
                    (SELECT count(*) FROM travel_post_comment c WHERE c.post_id = p.id) AS comments_count,
                    p.clone_count,
+                   (SELECT count(*) FROM travel_post_favorite f2 WHERE f2.post_id = p.id) AS favorites_count,
                    EXISTS(SELECT 1 FROM travel_post_favorite f WHERE f.post_id = p.id AND f.user_id = ?) AS favorited_by_me,
                    p.created_at, p.updated_at
             FROM travel_post p
@@ -124,6 +138,7 @@ public class TravelPostRepository {
                     rs.getBoolean("liked_by_me"),
                     rs.getInt("comments_count"),
                     rs.getInt("clone_count"),
+                    rs.getInt("favorites_count"),
                     rs.getBoolean("favorited_by_me"),
                     authorId == vid,
                     rs.getObject("created_at", OffsetDateTime.class),
@@ -357,6 +372,21 @@ public class TravelPostRepository {
                 .filter(c -> id.equals(c.id()))
                 .findFirst()
                 .orElseThrow();
+    }
+
+    public record CommentPostAccess(String visibility, long authorId) {
+    }
+
+    /** 查询评论所属帖子的可见性与作者 ID（用于评论点赞越权校验）。 */
+    public Optional<CommentPostAccess> findPostAccessByCommentId(String commentId) {
+        return jdbc.query("""
+                SELECT p.visibility, p.author_id
+                FROM travel_post_comment c
+                JOIN travel_post p ON p.id = c.post_id
+                WHERE c.id = ?
+                """,
+                (rs, n) -> new CommentPostAccess(rs.getString("visibility"), rs.getLong("author_id")),
+                commentId).stream().findFirst();
     }
 
     public boolean deleteCommentOwned(String commentId, long authorId) {

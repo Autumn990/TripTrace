@@ -60,6 +60,12 @@ public class WorkspaceController {
         return workspaceService.getDraft(draftId);
     }
 
+    /** 按历史对话 ID 恢复最近关联的规划草案。 */
+    @GetMapping("/draft-by-conversation/{conversationId}")
+    public Map<String, Object> getDraftByConversation(@PathVariable String conversationId) {
+        return workspaceService.getDraftByConversation(conversationId);
+    }
+
     /** 从已有已保存行程载入工作台草案（供「我的行程 → 对话调整」无缝进入）。 */
     @PostMapping("/from-trip/{tripId}")
     public Map<String, Object> fromTrip(@PathVariable String tripId) {
