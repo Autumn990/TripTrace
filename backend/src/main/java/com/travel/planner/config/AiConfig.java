@@ -63,7 +63,62 @@ public class AiConfig {
      */
     @Bean
     public ChatMemory chatMemory(@Value("${travel.chat.window-size:20}") int windowSize) {
+        int maxConversations = 1000;
+        long ttlMs = 2L * 60 * 60 * 1000;
+        var boundedRepo = new org.springframework.ai.chat.memory.ChatMemoryRepository() {
+            private record Entry(java.util.List<org.springframework.ai.chat.messages.Message> messages, long updatedAt) {}
+            private final java.util.Map<String, Entry> store = java.util.Collections.synchronizedMap(
+                    new java.util.LinkedHashMap<>(128, 0.75f, true) {
+                        @Override
+                        protected boolean removeEldestEntry(java.util.Map.Entry<String, Entry> eldest) {
+                            return size() > maxConversations;
+                        }
+                    });
+
+            @Override
+            public java.util.List<String> findConversationIds() {
+                synchronized (store) {
+                    evictExpired();
+                    return new java.util.ArrayList<>(store.keySet());
+                }
+            }
+
+            @Override
+            public java.util.List<org.springframework.ai.chat.messages.Message> findByConversationId(String conversationId) {
+                if (conversationId == null) return java.util.List.of();
+                synchronized (store) {
+                    evictExpired();
+                    Entry entry = store.get(conversationId);
+                    return entry == null ? java.util.List.of() : new java.util.ArrayList<>(entry.messages());
+                }
+            }
+
+            @Override
+            public void saveAll(String conversationId, java.util.List<org.springframework.ai.chat.messages.Message> messages) {
+                if (conversationId == null) return;
+                synchronized (store) {
+                    evictExpired();
+                    store.put(conversationId, new Entry(
+                            messages == null ? java.util.List.of() : new java.util.ArrayList<>(messages),
+                            System.currentTimeMillis()));
+                }
+            }
+
+            @Override
+            public void deleteByConversationId(String conversationId) {
+                if (conversationId == null) return;
+                synchronized (store) {
+                    store.remove(conversationId);
+                }
+            }
+
+            private void evictExpired() {
+                long cutoff = System.currentTimeMillis() - ttlMs;
+                store.entrySet().removeIf(e -> e.getValue().updatedAt() < cutoff);
+            }
+        };
         return MessageWindowChatMemory.builder()
+                .chatMemoryRepository(boundedRepo)
                 .maxMessages(windowSize)
                 .build();
     }

@@ -6,22 +6,29 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
-/** 服务端受控图片存储服务：验证并重编码为干净 JPEG，以 SHA-256 命名去重落盘。 */
+/** 服务端受控图片存储服务：安全防解压炸弹校验并重编码为干净 JPEG，以 SHA-256 命名原子去重落盘。 */
 @Service
 public class MediaStorageService {
 
@@ -29,6 +36,8 @@ public class MediaStorageService {
     public static final Pattern SAFE_MEDIA_FILENAME = Pattern.compile("^[a-f0-9]{32}\\.jpg$");
 
     private static final long MAX_UPLOAD_BYTES = 10L * 1024 * 1024;
+    private static final int MAX_DIMENSION = 8192;
+    private static final long MAX_PIXELS = 25_000_000L;
     private static final int MAX_SIDE_PX = 1440;
     private static final int MAX_FILES = 5000;
 
@@ -36,6 +45,38 @@ public class MediaStorageService {
 
     public MediaStorageService(@Value("${travel.media.storage-dir:./data/uploads}") String storageDir) {
         this.storageDir = Path.of(storageDir).toAbsolutePath().normalize();
+    }
+
+    /**
+     * 安全读取图片：在真正分配像素缓冲区之前先通过 ImageReader 检查宽高与总像素上限，
+     * 防止小体积超高分辨率图片（解压炸弹）导致 JVM OOM。
+     */
+    public static BufferedImage readImageSafely(InputStream in) throws IOException {
+        if (in == null) {
+            return null;
+        }
+        try (ImageInputStream iis = ImageIO.createImageInputStream(in)) {
+            if (iis == null) {
+                return null;
+            }
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(iis);
+            if (!readers.hasNext()) {
+                return null;
+            }
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(iis, true, true);
+                int w = reader.getWidth(0);
+                int h = reader.getHeight(0);
+                if (w <= 0 || h <= 0 || w > MAX_DIMENSION || h > MAX_DIMENSION
+                        || (long) w * (long) h > MAX_PIXELS) {
+                    throw new IllegalArgumentException("图片分辨率超限（单边最大 8192px 且总像素不超过 2500 万）");
+                }
+                return reader.read(0);
+            } finally {
+                reader.dispose();
+            }
+        }
     }
 
     public Map<String, Object> upload(MultipartFile file) {
@@ -46,13 +87,37 @@ public class MediaStorageService {
             throw new IllegalArgumentException("图片大小不能超过 10MB");
         }
         BufferedImage src;
-        try {
-            src = ImageIO.read(file.getInputStream());
+        try (InputStream in = file.getInputStream()) {
+            src = readImageSafely(in);
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (IOException e) {
             throw new IllegalArgumentException("无法读取图片文件，请换一张图片重试");
         }
         if (src == null || src.getWidth() <= 0 || src.getHeight() <= 0) {
             throw new IllegalArgumentException("仅支持 PNG、JPG、JPEG、WEBP 或 GIF 图片格式");
+        }
+        return storeBufferedImage(src);
+    }
+
+    /** 将受控下载的原始图片字节安全解码并重编码落盘至媒体存储目录。 */
+    public Map<String, Object> storeImageBytes(byte[] rawBytes) {
+        if (rawBytes == null || rawBytes.length == 0) {
+            throw new IllegalArgumentException("图片内容为空");
+        }
+        if (rawBytes.length > MAX_UPLOAD_BYTES) {
+            throw new IllegalArgumentException("图片大小不能超过 10MB");
+        }
+        BufferedImage src;
+        try (ByteArrayInputStream bais = new ByteArrayInputStream(rawBytes)) {
+            src = readImageSafely(bais);
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new IllegalArgumentException("无法读取图片内容");
+        }
+        if (src == null || src.getWidth() <= 0 || src.getHeight() <= 0) {
+            throw new IllegalArgumentException("不支持的图片格式");
         }
         return storeBufferedImage(src);
     }
@@ -95,7 +160,17 @@ public class MediaStorageService {
                         throw new IllegalStateException("图片存储空间已达上限，请联系管理员清理");
                     }
                 }
-                Files.write(target, jpegBytes);
+                Path tmp = Files.createTempFile(storageDir, "upload-", ".tmp");
+                try {
+                    Files.write(tmp, jpegBytes);
+                    try {
+                        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                    } catch (AtomicMoveNotSupportedException e) {
+                        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } finally {
+                    Files.deleteIfExists(tmp);
+                }
             }
         } catch (IOException e) {
             throw new IllegalStateException("图片保存失败，请重试", e);

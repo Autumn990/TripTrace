@@ -502,8 +502,11 @@ public class WorkspaceService {
             if (parsed != null) {
                 TripPlan enriched = finalizePlan(parsed, request.preferences(), basePlan);
                 TripDiffService.Diff diff = basePlan != null ? tripDiffService.diff(basePlan, enriched) : null;
+                String preservedSourcePostId = draftStore.find(draftId)
+                        .map(WorkspaceDraftStore.DraftRecord::sourcePostId)
+                        .orElse(null);
                 WorkspaceDraftStore.DraftRecord savedRec = draftStore.put(
-                        draftId, uid, sourceTripId, sourceTripVersion, null, request.conversationId(), enriched);
+                        draftId, uid, sourceTripId, sourceTripVersion, preservedSourcePostId, request.conversationId(), enriched);
                 SseUtil.send(emitter, "plan", buildDraftPayload(savedRec, diff));
                 hasPlan = true;
             }
@@ -601,6 +604,7 @@ public class WorkspaceService {
         StringBuilder sb = new StringBuilder(workspaceSystemPrompt);
         if (pref != null) {
             sb.append("\n\n## 用户基础偏好设置\n");
+            if (notBlank(pref.origin())) sb.append("- 出发地：").append(pref.origin()).append('\n');
             if (notBlank(pref.destination())) sb.append("- 目的地：").append(pref.destination()).append('\n');
             if (pref.days() != null && pref.days() > 0) sb.append("- 出行天数：").append(pref.days()).append(" 天\n");
             if (notBlank(pref.travelers())) sb.append("- 同行人数：").append(pref.travelers()).append('\n');

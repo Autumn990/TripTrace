@@ -125,7 +125,7 @@ async function renderFavs() {
   grid.innerHTML = Array.from(groups.entries()).map(([city, items]) => `
     <section class="fav-city-group" style="grid-column:1 / -1;margin-bottom:var(--space-6)">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--space-3);padding-bottom:var(--space-2);border-bottom:1px solid var(--color-border)">
-        <h3 style="margin:0;font-size:var(--font-size-h3);font-weight:var(--font-weight-semibold);display:flex;align-items:center;gap:8px">
+        <h3 style="margin:0;font-size:var(--font-size-title3);font-weight:var(--font-weight-semibold);display:flex;align-items:center;gap:8px">
           <svg class="icon" style="width:16px;height:16px;color:var(--color-accent)" aria-hidden="true"><use href="#i-pin"/></svg>
           <span>${App.esc(city)}</span>
           <span class="fav-cat-pill num">${items.length}</span>
@@ -379,22 +379,30 @@ function bindFavorites() {
   $("#btnFavCancel").addEventListener("click", () => $("#favDialog").close());
   $("#btnFavCloseX").addEventListener("click", () => $("#favDialog").close());
   $("#btnFavUploadImg")?.addEventListener("click", () => $("#favImageInput")?.click());
-  $("#favImageInput")?.addEventListener("change", (e) => {
+  $("#favImageInput")?.addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if ($("#favImagePreview")) $("#favImagePreview").src = String(reader.result || "");
-      if ($("#favImagePreviewWrap")) $("#favImagePreviewWrap").hidden = false;
-    };
-    reader.readAsDataURL(file);
+    const saveBtn = $("#btnFavSave");
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      const res = await App.api.media.upload(file);
+      const url = res?.url || "";
+      if (url && $("#favImagePreview")) $("#favImagePreview").src = url;
+      if (url && $("#favImagePreviewWrap")) $("#favImagePreviewWrap").hidden = false;
+    } catch (err) {
+      App.toast("图片上传失败：" + err.message, "error");
+      if ($("#favImageInput")) $("#favImageInput").value = "";
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
   });
   $("#btnFavRemoveImg")?.addEventListener("click", () => {
     if ($("#favImageInput")) $("#favImageInput").value = "";
     if ($("#favImagePreview")) $("#favImagePreview").src = "";
     if ($("#favImagePreviewWrap")) $("#favImagePreviewWrap").hidden = true;
   });
-  $("#favSearchInput")?.addEventListener("input", (e) => { favSearchQuery = e.target.value.trim(); renderFavs(); });
+  const onFavSearch = App.debounce((val) => { favSearchQuery = val.trim(); renderFavs(); }, 200);
+  $("#favSearchInput")?.addEventListener("input", (e) => onFavSearch(e.target.value));
   $$("#favTagPicker .tag-pick-chip").forEach((chip) => {
     chip.addEventListener("click", () => chip.setAttribute("aria-pressed", String(chip.getAttribute("aria-pressed") !== "true")));
   });

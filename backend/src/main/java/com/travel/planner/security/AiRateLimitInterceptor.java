@@ -26,6 +26,7 @@ public class AiRateLimitInterceptor implements HandlerInterceptor {
     private static final int AI_PER_MINUTE = 10;
     private static final int AI_PER_DAY = 100;
     private static final int POI_IMG_PER_MINUTE = 30;
+    private static final int MEDIA_UPLOAD_PER_MINUTE = 10;
 
     private final ConcurrentHashMap<String, Deque<Long>> minuteBuckets = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, DailyCounter> dailyBuckets = new ConcurrentHashMap<>();
@@ -41,15 +42,20 @@ public class AiRateLimitInterceptor implements HandlerInterceptor {
         String uri = request.getRequestURI();
         if (uri == null) return true;
 
+        String method = request.getMethod();
+        boolean isPost = "POST".equalsIgnoreCase(method);
         boolean isPoiImg = uri.equals("/api/poi-image") || uri.equals("/api/info/poi-image");
-        boolean isAi = uri.startsWith("/api/workspace/plan/stream")
-                || uri.startsWith("/api/chat/")
+        boolean isMediaUpload = isPost && uri.equals("/api/media/upload");
+        // 仅对 POST 类型的生成/流式/修订/评测接口限流，避免 GET/DELETE 历史对话 CRUD 消耗 AI 配额
+        boolean isAi = isPost && (uri.startsWith("/api/workspace/plan/stream")
+                || uri.startsWith("/api/workspace/tweak")
+                || uri.equals("/api/chat/stream")
                 || uri.startsWith("/api/agent/")
                 || uri.equals("/api/trips/generate")
                 || uri.equals("/api/trip/generate")
                 || uri.endsWith("/revise")
-                || uri.equals("/api/eval/run");
-        if (!isPoiImg && !isAi) {
+                || uri.equals("/api/eval/run"));
+        if (!isPoiImg && !isMediaUpload && !isAi) {
             return true;
         }
 
@@ -58,7 +64,8 @@ public class AiRateLimitInterceptor implements HandlerInterceptor {
         cleanupIfDue(now, today);
 
         String actor = resolveActor(request);
-        String key = (isPoiImg ? "poi:" : "ai:") + actor;
+        String prefix = isPoiImg ? "poi:" : (isMediaUpload ? "upload:" : "ai:");
+        String key = prefix + actor;
         if (!minuteBuckets.containsKey(key) && minuteBuckets.size() >= MAX_BUCKETS) {
             purgeExpired(now, today);
             if (minuteBuckets.size() >= MAX_BUCKETS) {
@@ -66,7 +73,7 @@ public class AiRateLimitInterceptor implements HandlerInterceptor {
                 return false;
             }
         }
-        int limitPerMin = isPoiImg ? POI_IMG_PER_MINUTE : AI_PER_MINUTE;
+        int limitPerMin = isPoiImg ? POI_IMG_PER_MINUTE : (isMediaUpload ? MEDIA_UPLOAD_PER_MINUTE : AI_PER_MINUTE);
         AtomicBoolean minuteLimited = new AtomicBoolean();
         minuteBuckets.compute(key, (k, existing) -> {
             Deque<Long> bucket = existing == null ? new ArrayDeque<>() : existing;
@@ -130,8 +137,6 @@ public class AiRateLimitInterceptor implements HandlerInterceptor {
     }
 
     private void writeTooManyRequests(HttpServletResponse response, String message) throws Exception {
-        response.setStatus(429);
-        response.setContentType("application/json;charset=UTF-8");
-        response.getWriter().write("{\"code\":\"TOO_MANY_REQUESTS\",\"error\":\"" + message + "\"}");
+        ApiErrorWriter.write(response, 429, "TOO_MANY_REQUESTS", message);
     }
 }

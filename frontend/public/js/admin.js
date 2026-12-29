@@ -34,7 +34,7 @@
   }
 
   function isAdminUser() {
-    return !!(App.state?.token && (App.state.role === "ADMIN" || App.state.username === "admin"));
+    return !!(App.state?.token && App.state.role === "ADMIN");
   }
 
   function setHeader(title, sub, actionsHtml = "") {
@@ -350,7 +350,7 @@
             if ($("#adminKbViewSub")) $("#adminKbViewSub").textContent = `共 ${chunks.length} 个向量切片`;
             if (body) {
               body.innerHTML = chunks.length ? chunks.map((txt, i) => `
-                <div style="padding:12px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-bg)">
+                <div style="padding:12px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-neutral-100)">
                   <div class="fav-cat-pill num" style="margin-bottom:8px;display:inline-block">切片 #${i + 1}</div>
                   <pre style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:var(--font-size-body);line-height:1.6;color:var(--color-text)">${App.esc(txt)}</pre>
                 </div>
@@ -757,17 +757,24 @@
         host.innerHTML = `<div class="card admin-panel">
           <div class="admin-panel-head"><h2 class="admin-panel-title">历史评测汇总</h2></div>
           <div class="admin-list">
-            ${(rows && rows.length) ? rows.map((r) => `
+            ${(rows && rows.length) ? rows.map((r) => {
+              const modelName = r.model || r.model_name || "unknown";
+              const count = r.cases ?? r.runs ?? r.count ?? r.total ?? 0;
+              const successRate = r.successRate != null ? `${Math.round(Number(r.successRate) * 100)}%` : "—";
+              const avgLatency = r.avgLatencyMs != null ? `${Math.round(Number(r.avgLatencyMs))} ms` : "—";
+              const completeRate = r.avgFieldComplete != null ? `${Math.round(Number(r.avgFieldComplete) * 100)}%` : "—";
+              const satisfyRate = r.constraintSatisfyRate != null ? `${Math.round(Number(r.constraintSatisfyRate) * 100)}%` : "—";
+              return `
               <div class="admin-list-row">
                 <div class="admin-row-info">
                   <div class="admin-row-main">
-                    <span class="admin-row-title">${App.esc(r.model || r.model_name || "unknown")}</span>
-                    <span class="fav-cat-pill num">样本 ${App.esc(r.runs ?? r.count ?? r.total ?? 0)} 条</span>
+                    <span class="admin-row-title">${App.esc(modelName)}</span>
+                    <span class="fav-cat-pill num">样本 ${App.esc(count)} 条</span>
                   </div>
-                  <div class="hint num">${App.esc(JSON.stringify(r))}</div>
+                  <div class="hint num">成功率 ${App.esc(successRate)} · 平均耗时 ${App.esc(avgLatency)} · 字段完整率 ${App.esc(completeRate)} · 约束满足率 ${App.esc(satisfyRate)}</div>
                 </div>
-              </div>
-            `).join("") : `<p class="hint">暂无评测记录，点击右上角「运行评测」启动（评测不会写入真实用户行程表）。</p>`}
+              </div>`;
+            }).join("") : `<p class="hint">暂无评测记录，点击右上角「运行评测」启动（评测不会写入真实用户行程表）。</p>`}
           </div>
         </div>`;
       } catch (e) {

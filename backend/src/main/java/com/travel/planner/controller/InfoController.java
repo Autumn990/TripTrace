@@ -3,6 +3,7 @@ package com.travel.planner.controller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.travel.planner.service.AmapService;
 import com.travel.planner.service.ChatClientFactory;
+import com.travel.planner.service.MediaStorageService;
 import com.travel.planner.tools.TicketTools;
 import com.travel.planner.tools.ToolRegistry;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,6 +36,7 @@ public class InfoController {
     private final ToolRegistry toolRegistry;
     private final ChatClientFactory chatClientFactory;
     private final ObjectMapper objectMapper;
+    private MediaStorageService mediaStorageService;
 
     public InfoController(AmapService amapService, ToolRegistry toolRegistry,
                           ChatClientFactory chatClientFactory, ObjectMapper objectMapper) {
@@ -42,6 +44,11 @@ public class InfoController {
         this.toolRegistry = toolRegistry;
         this.chatClientFactory = chatClientFactory;
         this.objectMapper = objectMapper == null ? new ObjectMapper() : objectMapper;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMediaStorageService(MediaStorageService mediaStorageService) {
+        this.mediaStorageService = mediaStorageService;
     }
 
     /**
@@ -149,16 +156,26 @@ public class InfoController {
                 }
             }
             if (imgUrl.isBlank()) return Map.of("url", "");
-            // 3. 安全下载并校验（逐跳 SSRF 检查 + 流式 5MB 限容 + ImageIO 魔数校验），缓存目录限额 500 个文件
+            // 3. 安全下载并校验（逐跳 SSRF 检查 + 流式 5MB 限容 + 防解压炸弹），统一交由 MediaStorageService 原子落盘
             try {
                 byte[] imgBytes = TicketTools.downloadPublicImage(imgUrl, MAX_POI_IMAGE_BYTES);
+                if (mediaStorageService != null) {
+                    Map<String, Object> stored = mediaStorageService.storeImageBytes(imgBytes);
+                    return Map.of("url", String.valueOf(stored.get("url")), "source", source);
+                }
                 java.nio.file.Files.createDirectories(dir);
                 try (var stream = java.nio.file.Files.list(dir)) {
                     if (stream.count() >= MAX_POI_CACHE_FILES) {
                         return Map.of("url", "");
                     }
                 }
-                java.nio.file.Files.write(cached, imgBytes);
+                java.nio.file.Path tmp = java.nio.file.Files.createTempFile(dir, "scenic-", ".tmp");
+                try {
+                    java.nio.file.Files.write(tmp, imgBytes);
+                    java.nio.file.Files.move(tmp, cached, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } finally {
+                    java.nio.file.Files.deleteIfExists(tmp);
+                }
                 return Map.of("url", "img/poi/scenic-" + hash + ".jpg", "source", source);
             } catch (Exception ignored) {
             }

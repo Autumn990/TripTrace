@@ -57,14 +57,14 @@ public class TripActionTools {
         if (user == null) {
             return "未找到当前用户信息，无法收藏。";
         }
-        String spotName = name == null ? "" : name.trim();
+        String spotName = truncate(name == null ? "" : name.trim(), 120);
         if (spotName.isEmpty()) {
             return "地点名称不能为空。";
         }
-        String dest = city == null ? "" : city.trim();
-        String loc = dest.isEmpty() ? spotName : dest + " · " + spotName;
+        String dest = truncate(city == null ? "" : city.trim(), 80);
+        String loc = truncate(dest.isEmpty() ? spotName : dest + " · " + spotName, 200);
         String cat = normalizeCategory(category, spotName);
-        String remark = (note == null || note.isBlank()) ? "通过 AI 规划助手收藏" : note.trim();
+        String remark = truncate((note == null || note.isBlank()) ? "通过 AI 规划助手收藏" : note.trim(), 500);
         String id = "fav-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         try {
             int inserted = jdbc.update(
@@ -201,14 +201,19 @@ public class TripActionTools {
             List<Map<String, Object>> rows;
             if (kw.isEmpty()) {
                 rows = jdbc.queryForList(
-                        "SELECT id, title, destination, share_token FROM trip WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 1",
-                        user.id()
+                        "SELECT t.id, t.title, t.destination, t.share_token FROM trip t " +
+                                "WHERE t.owner_id = ? OR EXISTS (SELECT 1 FROM trip_member m WHERE m.trip_id = t.id AND m.user_id = ?) " +
+                                "ORDER BY t.updated_at DESC LIMIT 1",
+                        user.id(), user.id()
                 );
             } else {
-                String like = "%" + kw + "%";
+                String like = "%" + kw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
                 rows = jdbc.queryForList(
-                        "SELECT id, title, destination, share_token FROM trip WHERE owner_id = ? AND (title ILIKE ? OR destination ILIKE ?) ORDER BY updated_at DESC LIMIT 1",
-                        user.id(), like, like
+                        "SELECT t.id, t.title, t.destination, t.share_token FROM trip t " +
+                                "WHERE (t.owner_id = ? OR EXISTS (SELECT 1 FROM trip_member m WHERE m.trip_id = t.id AND m.user_id = ?)) " +
+                                "AND (t.title ILIKE ? ESCAPE '\\' OR t.destination ILIKE ? ESCAPE '\\') " +
+                                "ORDER BY t.updated_at DESC LIMIT 1",
+                        user.id(), user.id(), like, like
                 );
             }
             if (rows.isEmpty()) {
@@ -235,6 +240,12 @@ public class TripActionTools {
         if (spotName.matches(".*(食|菜|面|馆|餐厅|小吃|咖啡|夜市).*")) return "特色美食";
         if (spotName.matches(".*(湖|山|公园|海|岛|湿地|峡谷|花).*")) return "自然风光";
         return "休闲娱乐";
+    }
+
+    private static String truncate(String s, int maxLen) {
+        if (s == null) return "";
+        String t = s.trim();
+        return t.length() > maxLen ? t.substring(0, maxLen) : t;
     }
 
     private static double safeAmt(Double v) {

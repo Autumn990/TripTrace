@@ -53,9 +53,7 @@ public class AuthRateLimitInterceptor implements HandlerInterceptor {
     }
 
     private static void writeLimited(HttpServletResponse response) throws java.io.IOException {
-        response.setStatus(429);
-        response.setContentType("application/json;charset=UTF-8");
-        response.getWriter().write("{\"code\":\"RATE_LIMITED\",\"message\":\"请求过于频繁，请稍后重试\",\"error\":\"请求过于频繁，请稍后重试\"}");
+        ApiErrorWriter.write(response, 429, "RATE_LIMITED", "请求过于频繁，请稍后重试");
     }
 
     private static int limit(String path, String method) {

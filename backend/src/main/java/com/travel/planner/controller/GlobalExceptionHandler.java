@@ -35,6 +35,12 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(errorBody("UNAUTHORIZED", msg, null));
     }
 
+    @ExceptionHandler(org.springframework.dao.DuplicateKeyException.class)
+    public ResponseEntity<Map<String, Object>> duplicateKey(org.springframework.dao.DuplicateKeyException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(errorBody("CONFLICT", "资源已存在，请勿重复提交", null));
+    }
+
     @ExceptionHandler(com.travel.planner.exception.ConcurrentTripUpdateException.class)
     public ResponseEntity<Map<String, Object>> concurrentTripUpdate(
             com.travel.planner.exception.ConcurrentTripUpdateException e) {

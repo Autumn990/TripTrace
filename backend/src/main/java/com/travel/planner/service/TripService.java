@@ -342,7 +342,8 @@ public class TripService {
             int version = safeMaxVersion(id);
             TripPlan plan = meta.plan();
             List<String> warnings = plan.warnings() == null ? List.of() : plan.warnings();
-            return new TripDetailVO(meta.id(), version, true, meta.shareToken(), true,
+            boolean isOwner = meta.ownerId() == null || meta.ownerId() == uid;
+            return new TripDetailVO(meta.id(), version, isOwner, isOwner ? meta.shareToken() : null, true,
                     plan, warnings, Boolean.TRUE.equals(plan.degraded()), null,
                     meta.createdAt(), meta.updatedAt());
         }
@@ -398,41 +399,42 @@ public class TripService {
         return enriched.withWarnings(warnings);
     }
 
-    /** 根据每日活动条目的 type 与 cost 自动重算分项预算与总预估金额（保留原有非零住宿等分项）。 */
+    /** 根据每日活动条目的 type 与 cost 自动重算分项预算与总预估金额（兼容中英文类型；显式清零时允许归零）。 */
     public static TripPlan recalculateBudget(TripPlan plan) {
         if (plan == null || plan.dayPlans() == null) {
             return plan;
         }
         double accommodation = 0, food = 0, transport = 0, tickets = 0, other = 0;
-        boolean hasItemCost = false;
+        boolean hasAnyCostField = false;
+        boolean hasPositiveCost = false;
         for (TripPlan.DayPlan day : plan.dayPlans()) {
             if (day == null || day.items() == null) {
                 continue;
             }
             for (TripPlan.Item item : day.items()) {
-                if (item == null || item.cost() == null || item.cost() <= 0) {
+                if (item == null || item.cost() == null) {
                     continue;
                 }
-                hasItemCost = true;
-                String t = item.type() == null ? "" : item.type().trim().toLowerCase(Locale.ROOT);
-                if (t.contains("住") || t.contains("酒店") || t.contains("民宿")) {
-                    accommodation += item.cost();
-                } else if (t.contains("餐") || t.contains("美食") || t.contains("吃")) {
-                    food += item.cost();
-                } else if (t.contains("交") || t.contains("车") || t.contains("航班") || t.contains("高铁")) {
-                    transport += item.cost();
-                } else if (t.contains("景") || t.contains("票") || t.contains("博物")) {
-                    tickets += item.cost();
-                } else {
-                    other += item.cost();
+                hasAnyCostField = true;
+                if (item.cost() <= 0) {
+                    continue;
+                }
+                hasPositiveCost = true;
+                String t = normalizeBudgetCategory(item.type());
+                switch (t) {
+                    case "accommodation" -> accommodation += item.cost();
+                    case "food" -> food += item.cost();
+                    case "transport" -> transport += item.cost();
+                    case "tickets" -> tickets += item.cost();
+                    default -> other += item.cost();
                 }
             }
         }
-        if (!hasItemCost) {
+        if (!hasAnyCostField) {
             return plan;
         }
         TripPlan.BudgetBreakdown old = plan.budgetBreakdown();
-        if (accommodation == 0 && old != null && old.accommodation() != null && old.accommodation() > 0) {
+        if (hasPositiveCost && accommodation == 0 && old != null && old.accommodation() != null && old.accommodation() > 0) {
             accommodation = old.accommodation();
         }
         TripPlan.BudgetBreakdown breakdown = new TripPlan.BudgetBreakdown(
@@ -442,6 +444,27 @@ public class TripService {
                 total, plan.summary(), plan.dayPlans(), breakdown, plan.tips(),
                 plan.degraded(), plan.warnings(), plan.startDate(), plan.budgetLimit(),
                 plan.budgetPerPerson(), plan.pace(), plan.interests());
+    }
+
+    static String normalizeBudgetCategory(String rawType) {
+        String t = rawType == null ? "" : rawType.trim().toLowerCase(Locale.ROOT);
+        if (t.contains("住") || t.contains("酒店") || t.contains("民宿")
+                || t.equals("hotel") || t.equals("stay") || t.equals("accommodation") || t.equals("lodging")) {
+            return "accommodation";
+        }
+        if (t.contains("餐") || t.contains("美食") || t.contains("吃")
+                || t.equals("food") || t.equals("restaurant") || t.equals("dining") || t.equals("meal") || t.equals("snack") || t.equals("cafe")) {
+            return "food";
+        }
+        if (t.contains("交") || t.contains("车") || t.contains("航班") || t.contains("高铁")
+                || t.equals("transport") || t.equals("transit") || t.equals("flight") || t.equals("train") || t.equals("bus")) {
+            return "transport";
+        }
+        if (t.contains("景") || t.contains("票") || t.contains("博物")
+                || t.equals("sight") || t.equals("attraction") || t.equals("spot") || t.equals("ticket") || t.equals("tickets") || t.equals("landmark")) {
+            return "tickets";
+        }
+        return "other";
     }
 
     /** 为所有条目补齐稳定 itemId，并调用 ValidationService 并发回填经纬度与耗时。 */
@@ -633,9 +656,16 @@ public class TripService {
                 .orElseThrow(() -> notFoundOrForbidden(id));
     }
 
-    /** 撤销分享令牌。 */
+    /** 撤销分享令牌（仅属主允许，非属主显式返回 403）。 */
     public boolean revokeShare(String id) {
-        return tripRepository.revokeShareToken(id, requireUserId());
+        long uid = requireUserId();
+        boolean revoked = tripRepository.revokeShareToken(id, uid);
+        if (!revoked) {
+            if (tripRepository.existsById(id) && tripRepository.findOwned(id, uid).isEmpty()) {
+                throw new ForbiddenException("仅行程创建者可撤销分享链接");
+            }
+        }
+        return revoked;
     }
 
     /** 免登录按令牌读取分享行程。 */

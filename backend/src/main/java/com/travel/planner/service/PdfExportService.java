@@ -179,6 +179,8 @@ public class PdfExportService {
         List<String> ttfCandidates = List.of(
                 "C:/Windows/Fonts/simhei.ttf",
                 "C:/Windows/Fonts/Deng.ttf",
+                "/usr/share/fonts/wenquanyi/wqy-zenhei.ttc",
+                "/usr/share/fonts/TTF/wqy-zenhei.ttc",
                 "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
                 "/System/Library/Fonts/STHeiti Light.ttc");
         for (String path : ttfCandidates) {

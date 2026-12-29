@@ -1,0 +1,15 @@
+# 生产环境覆盖配置（SPRING_PROFILES_ACTIVE=prod）
+logging:
+  level:
+    root: INFO
+    org.springframework.ai: INFO
+    com.travel.planner: INFO
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: when-authorized

@@ -93,7 +93,14 @@ function serveStatic(req, res) {
   }
 
   let filePath = safePath;
+  const reqExt = extname(urlPath).toLowerCase();
+  const isStaticAsset = [".js", ".css", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico", ".map", ".json", ".woff", ".woff2", ".webmanifest"].includes(reqExt);
   if (!existsSync(filePath) || statSync(filePath).isDirectory()) {
+    if (isStaticAsset) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Not Found");
+      return;
+    }
     filePath = resolve(publicDir, "index.html");
   }
 
@@ -102,7 +109,14 @@ function serveStatic(req, res) {
     "Content-Type": MIME[ext] || "application/octet-stream",
     "Cache-Control": "no-cache",
   });
-  createReadStream(filePath).pipe(res);
+  const stream = createReadStream(filePath);
+  stream.on("error", () => {
+    if (!res.headersSent) {
+      res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+    }
+    res.end("Internal Server Error");
+  });
+  stream.pipe(res);
 }
 
 const server = http.createServer((req, res) => {

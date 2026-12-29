@@ -1,5 +1,11 @@
 server:
   port: 8080
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      remote-ip-header: X-Forwarded-For
+      protocol-header: X-Forwarded-Proto
+      internal-proxies: 10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|127\.0\.0\.1
   servlet:
     encoding:
       charset: UTF-8
@@ -17,7 +23,10 @@ spring:
     username: ${DB_USER:travel}
     password: ${DB_PASSWORD:change-me}
     hikari:
-      maximum-pool-size: 10
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 15000
+      max-lifetime: 1800000
 
   # Flyway：只管理业务表（V1__business_tables.sql）；vector_store 由 Spring AI 自动建，互不干涉。
   # 已有库存在 vector_store 表，首次启用需 baseline-on-migrate 把现有 schema 标记为基线。
@@ -77,11 +86,9 @@ spring:
         stdio:
           connections:
             amap-maps:
-              # Windows: 通过 cmd /c 调起 npx；Linux/macOS 改为 command: npx, args: [-y, @amap/amap-maps-mcp-server]
-              command: ${MCP_AMAP_COMMAND:cmd}
+              # Linux/Docker 默认直接调起 npx；Windows 本地若需 cmd /c，请通过环境变量 MCP_AMAP_COMMAND=cmd 覆盖或使用 windows profile
+              command: ${MCP_AMAP_COMMAND:npx}
               args:
-                - "/c"
-                - "npx"
                 - "-y"
                 - "@amap/amap-maps-mcp-server"
               env:
@@ -125,4 +132,4 @@ travel:
 logging:
   level:
     org.springframework.ai: INFO
-    com.travel.planner: DEBUG
+    com.travel.planner: INFO

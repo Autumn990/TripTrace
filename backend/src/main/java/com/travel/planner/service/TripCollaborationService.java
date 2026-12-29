@@ -19,6 +19,8 @@ import java.util.UUID;
 @Service
 public class TripCollaborationService {
 
+    private static final int MAX_TRIP_MEMBERS = 20;
+
     private final JdbcTemplate jdbc;
     private final TripRepository tripRepository;
     private final CurrentUser currentUser;
@@ -89,6 +91,21 @@ public class TripCollaborationService {
         return Map.of("tripId", tripId, "inviteToken", token);
     }
 
+    /** 撤销协作邀请链接（仅行程创建者可操作）。 */
+    public Map<String, Object> revokeInvite(String tripId) {
+        long uid = requireUserId();
+        Long ownerId = jdbc.query("SELECT owner_id FROM trip WHERE id = ?",
+                rs -> rs.next() ? rs.getLong(1) : null, tripId);
+        if (ownerId == null) {
+            throw new ResourceNotFoundException("行程不存在");
+        }
+        if (ownerId != uid) {
+            throw new ForbiddenException("仅行程创建者可撤销协作邀请链接");
+        }
+        jdbc.update("UPDATE trip SET collab_invite_token = NULL WHERE id = ?", tripId);
+        return Map.of("tripId", tripId, "revoked", true);
+    }
+
     public Map<String, Object> joinByToken(String inviteToken) {
         long uid = requireUserId();
         if (inviteToken == null || inviteToken.isBlank()) {
@@ -106,6 +123,17 @@ public class TripCollaborationService {
         long ownerId = ((Number) trip.get("owner_id")).longValue();
         boolean alreadyMember = ownerId == uid;
         if (!alreadyMember) {
+            Integer existingCount = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM trip_member WHERE trip_id = ?",
+                    Integer.class, tripId);
+            if (existingCount != null && existingCount + 1 >= MAX_TRIP_MEMBERS) {
+                Integer isAlreadyIn = jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM trip_member WHERE trip_id = ? AND user_id = ?",
+                        Integer.class, tripId, uid);
+                if (isAlreadyIn == null || isAlreadyIn == 0) {
+                    throw new IllegalArgumentException("该行程协作成员已达上限（" + MAX_TRIP_MEMBERS + " 人）");
+                }
+            }
             int inserted = jdbc.update(
                     "INSERT INTO trip_member (trip_id, user_id, role) VALUES (?, ?, 'EDITOR') ON CONFLICT (trip_id, user_id) DO NOTHING",
                     tripId, uid

@@ -36,24 +36,24 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             try {
                 String token = header.substring(7).trim();
                 JwtUtil.JwtPrincipal principal = jwt.parse(token);
-                boolean sessionOk = authService == null
-                        || (authService.isSessionActive(principal.username(), token)
-                        && authService.isTokenVersionValid(principal.username(), principal.tokenVersion()));
+                boolean sessionOk = authService == null || authService.isSessionActive(principal.username(), token);
                 if (sessionOk) {
-                    String effectiveRole = authService == null
-                            ? principal.role()
-                            : authService.resolveEffectiveRole(principal.username(), principal.role());
-                    if (effectiveRole == null) {
-                        chain.doFilter(request, response);
-                        return;
+                    String effectiveRole = principal.role();
+                    boolean banned = false;
+                    if (authService != null) {
+                        AuthService.AuthSnapshot snap = authService.loadAuthSnapshot(principal.username(), principal.role());
+                        if (snap == null || snap.tokenVersion() != principal.tokenVersion()) {
+                            chain.doFilter(request, response);
+                            return;
+                        }
+                        effectiveRole = snap.role();
+                        banned = snap.banned();
                     }
                     String method = request.getMethod();
                     String uri = request.getRequestURI();
                     boolean isWriteMethod = !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method) && !"OPTIONS".equalsIgnoreCase(method);
-                    if (isWriteMethod && uri != null && !uri.startsWith("/api/auth/") && authService != null && authService.isUserBanned(principal.username())) {
-                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                        response.setContentType("application/json;charset=UTF-8");
-                        response.getWriter().write("{\"error\":\"您的账号已被封禁，当前仅支持只读查看\"}");
+                    if (isWriteMethod && uri != null && !uri.startsWith("/api/auth/") && banned) {
+                        ApiErrorWriter.write(response, HttpServletResponse.SC_FORBIDDEN, "ACCOUNT_BANNED", "您的账号已被封禁，当前仅支持只读查看");
                         return;
                     }
                     var auth = new UsernamePasswordAuthenticationToken(principal.username(), null,

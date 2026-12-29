@@ -296,22 +296,36 @@ public class AdminController {
     }
 
     private Map<String, Object> refreshHeatInternal() {
-        try {
-            List<Map<String, Object>> rows = jdbc.queryForList("SELECT city_code, name FROM destinations");
-            for (Map<String, Object> row : rows) {
-                String code = String.valueOf(row.get("city_code"));
-                String name = String.valueOf(row.get("name"));
-                String safeLike = "%" + TravelPostRepository.normalizeLike(name) + "%";
-                Integer trips = jdbc.queryForObject("SELECT COUNT(*) FROM trip WHERE destination ILIKE ? ESCAPE '\\'", Integer.class, safeLike);
-                Integer posts = jdbc.queryForObject("SELECT COUNT(*) FROM travel_post WHERE destination ILIKE ? ESCAPE '\\'", Integer.class, safeLike);
-                Integer favs = jdbc.queryForObject("SELECT COUNT(*) FROM favorite_place WHERE location ILIKE ? ESCAPE '\\' OR name ILIKE ? ESCAPE '\\'", Integer.class, safeLike, safeLike);
-                int score = 50 + (trips == null ? 0 : trips * 3) + (posts == null ? 0 : posts * 2) + (favs == null ? 0 : favs);
-                jdbc.update("UPDATE destinations SET heat_score = ?, updated_at = NOW() WHERE city_code = ?", score, code);
-            }
-            return Map.of("ok", true, "updated", rows.size());
-        } catch (Exception e) {
-            return Map.of("ok", false, "message", e.getMessage());
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT city_code, name FROM destinations");
+        if (rows.isEmpty()) {
+            return Map.of("ok", true, "updated", 0);
         }
+        // 一次性拉取三张表目的地频次并在内存中匹配累加，避免 N×3 次无索引 ILIKE 查询
+        List<Map<String, Object>> tripCounts = jdbc.queryForList("SELECT destination, COUNT(*) AS cnt FROM trip WHERE destination IS NOT NULL GROUP BY destination");
+        List<Map<String, Object>> postCounts = jdbc.queryForList("SELECT destination, COUNT(*) AS cnt FROM travel_post WHERE destination IS NOT NULL GROUP BY destination");
+        List<Map<String, Object>> favCounts = jdbc.queryForList("SELECT COALESCE(location, '') || ' ' || COALESCE(name, '') AS text, COUNT(*) AS cnt FROM favorite_place GROUP BY location, name");
+        for (Map<String, Object> row : rows) {
+            String code = String.valueOf(row.get("city_code"));
+            String name = String.valueOf(row.get("name")).trim().toLowerCase(java.util.Locale.ROOT);
+            int trips = sumMatching(tripCounts, "destination", name);
+            int posts = sumMatching(postCounts, "destination", name);
+            int favs = sumMatching(favCounts, "text", name);
+            int score = 50 + trips * 3 + posts * 2 + favs;
+            jdbc.update("UPDATE destinations SET heat_score = ?, updated_at = NOW() WHERE city_code = ?", score, code);
+        }
+        return Map.of("ok", true, "updated", rows.size());
+    }
+
+    private static int sumMatching(List<Map<String, Object>> rows, String field, String needleLower) {
+        if (needleLower.isEmpty()) return 0;
+        int sum = 0;
+        for (Map<String, Object> r : rows) {
+            Object val = r.get(field);
+            if (val != null && String.valueOf(val).toLowerCase(java.util.Locale.ROOT).contains(needleLower)) {
+                sum += ((Number) r.get("cnt")).intValue();
+            }
+        }
+        return sum;
     }
 
     /** 社区帖子治理列表。 */
@@ -550,21 +564,32 @@ public class AdminController {
         return Map.of("source", source, "chunks", chunks);
     }
 
-    /** 用户台账列表。 */
+    /** 用户台账列表（聚合 LEFT JOIN + 可选分页，默认单页上限 100）。 */
     @GetMapping("/users")
-    public List<Map<String, Object>> listUsers() {
+    public List<Map<String, Object>> listUsers(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "100") int size) {
         requireAdmin();
+        int safeSize = Math.max(1, Math.min(size, 100));
+        int safeOffset = (Math.max(1, page) - 1) * safeSize;
         return jdbc.queryForList(
-                "SELECT u.id, u.username, COALESCE(NULLIF(u.nickname, ''), u.username) AS \"nickname\", u.role, COALESCE(u.status, 'ACTIVE') AS \"status\", u.banned_until AS \"bannedUntil\", " +
+                "SELECT u.id, u.username, COALESCE(NULLIF(u.nickname, ''), u.username) AS \"nickname\", u.role, " +
+                "COALESCE(u.status, 'ACTIVE') AS \"status\", u.banned_until AS \"bannedUntil\", " +
                 "(u.security_question IS NOT NULL AND u.security_question <> '') AS \"hasSecurity\", " +
-                "(SELECT COUNT(*) FROM trip t WHERE t.owner_id = u.id) AS \"tripCount\", " +
-                "(SELECT COUNT(*) FROM travel_post p WHERE p.author_id = u.id) AS \"postCount\", " +
-                "(SELECT COUNT(*) FROM favorite_place f WHERE f.owner_id = u.id) AS \"favoriteCount\" " +
-                "FROM app_user u ORDER BY (u.role = 'ADMIN') DESC, u.id ASC"
+                "COALESCE(tc.cnt, 0) AS \"tripCount\", " +
+                "COALESCE(pc.cnt, 0) AS \"postCount\", " +
+                "COALESCE(fc.cnt, 0) AS \"favoriteCount\" " +
+                "FROM app_user u " +
+                "LEFT JOIN (SELECT owner_id, COUNT(*) AS cnt FROM trip GROUP BY owner_id) tc ON tc.owner_id = u.id " +
+                "LEFT JOIN (SELECT author_id, COUNT(*) AS cnt FROM travel_post GROUP BY author_id) pc ON pc.author_id = u.id " +
+                "LEFT JOIN (SELECT owner_id, COUNT(*) AS cnt FROM favorite_place GROUP BY owner_id) fc ON fc.owner_id = u.id " +
+                "ORDER BY (u.role = 'ADMIN') DESC, u.id ASC LIMIT ? OFFSET ?",
+                safeSize, safeOffset
         );
     }
 
-    /** 封禁（支持限时天数或永久）/ 解除封禁违规用户。 */
+    /** 封禁（支持限时天数 1..3650 或 0 永久）/ 解除封禁违规用户。 */
+    @org.springframework.transaction.annotation.Transactional
     @PatchMapping("/users/{id}/status")
     public Map<String, Object> updateUserStatus(@PathVariable long id, @RequestBody Map<String, Object> body) {
         requireAdmin();
@@ -584,7 +609,14 @@ public class AdminController {
         }
         int days = 0;
         if (body.get("durationDays") != null) {
-            try { days = Math.max(0, Integer.parseInt(String.valueOf(body.get("durationDays")))); } catch (NumberFormatException ignored) {}
+            try {
+                days = Integer.parseInt(String.valueOf(body.get("durationDays")));
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("封禁天数必须为整数");
+            }
+            if (days < 0 || days > 3650) {
+                throw new IllegalArgumentException("封禁天数范围必须在 0（永久）至 3650 天之间");
+            }
         }
         int n;
         if ("BANNED".equals(status) && days > 0) {

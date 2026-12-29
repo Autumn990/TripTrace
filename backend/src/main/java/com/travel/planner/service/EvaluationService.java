@@ -30,6 +30,9 @@ public class EvaluationService {
             new Case("丝路历史", "西安", 3, "适中", "历史人文")
     );
 
+    private static final java.util.Set<String> ALLOWED_MODELS = java.util.Set.of("auto", "qwen", "ollama");
+    private final java.util.concurrent.atomic.AtomicBoolean running = new java.util.concurrent.atomic.AtomicBoolean(false);
+
     private final TripService tripService;
     private final ValidationService validationService;
     private final EvaluationRepository evaluationRepository;
@@ -42,34 +45,45 @@ public class EvaluationService {
         this.evaluationRepository = evaluationRepository;
     }
 
-    /** 跑一轮评测：对指定模型逐用例生成行程并算指标。 */
+    /** 跑一轮评测：校验模型白名单并加单飞互斥锁，防止并发压垮 LLM 配额。 */
     public List<Map<String, Object>> run(String model) {
-        List<Map<String, Object>> rows = new ArrayList<>();
-        for (Case c : CASES) {
-            TripRequest req = new TripRequest(c.destination(), c.days(), "2人", 2000.0,
-                    c.pace(), List.of(c.interests()), null, model, false);
-            long t0 = System.currentTimeMillis();
-            boolean success = false;
-            int warn = -1;
-            double complete = 0;
-            try {
-                TripService.TripResult r = tripService.generate(req, false);
-                TripPlan p = r.plan();
-                List<String> warnings = validationService.validate(p, req.budget(), true);
-                warn = warnings.size();
-                complete = completeness(p);
-                success = !Boolean.TRUE.equals(p.degraded());
-            } catch (Exception e) {
-                warn = -1;
-                complete = 0;
-                success = false;
-            }
-            long latency = System.currentTimeMillis() - t0;
-            evaluationRepository.insert(model, c.name(), latency, complete, warn == 0, warn, success);
-            rows.add(Map.of("case", c.name(), "model", model, "latencyMs", latency,
-                    "fieldComplete", complete, "warningCount", warn, "success", success));
+        String normalizedModel = model == null ? "ollama" : model.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!ALLOWED_MODELS.contains(normalizedModel)) {
+            throw new IllegalArgumentException("不支持的评测模型，仅允许: auto / qwen / ollama");
         }
-        return rows;
+        if (!running.compareAndSet(false, true)) {
+            throw new IllegalStateException("已有评测任务正在运行，请等待完成后重试");
+        }
+        try {
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (Case c : CASES) {
+                TripRequest req = new TripRequest(c.destination(), c.days(), "2人", 2000.0,
+                        c.pace(), List.of(c.interests()), null, normalizedModel, false);
+                long t0 = System.currentTimeMillis();
+                boolean success = false;
+                int warn = -1;
+                double complete = 0;
+                try {
+                    TripService.TripResult r = tripService.generate(req, false);
+                    TripPlan p = r.plan();
+                    List<String> warnings = validationService.validate(p, req.budget(), true);
+                    warn = warnings.size();
+                    complete = completeness(p);
+                    success = !Boolean.TRUE.equals(p.degraded());
+                } catch (Exception e) {
+                    warn = -1;
+                    complete = 0;
+                    success = false;
+                }
+                long latency = System.currentTimeMillis() - t0;
+                evaluationRepository.insert(normalizedModel, c.name(), latency, complete, warn == 0, warn, success);
+                rows.add(Map.of("case", c.name(), "model", normalizedModel, "latencyMs", latency,
+                        "fieldComplete", complete, "warningCount", warn, "success", success));
+            }
+            return rows;
+        } finally {
+            running.set(false);
+        }
     }
 
     /** 汇总历史（按模型）：成功率/平均延迟/平均字段完整率/约束满足率。 */

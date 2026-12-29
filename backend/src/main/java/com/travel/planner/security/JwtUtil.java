@@ -30,6 +30,11 @@ public class JwtUtil {
 
     private static final Logger log = LoggerFactory.getLogger(JwtUtil.class);
     static final String DEFAULT_DEV_SECRET = "ai-travel-planner-dev-secret-change-me-2026";
+    private static final java.util.Set<String> FORBIDDEN_PROD_SECRETS = java.util.Set.of(
+            DEFAULT_DEV_SECRET,
+            "change-me-in-production-at-least-32-bytes",
+            "your-jwt-secret-here"
+    );
 
     /** 解析后的 JWT 身份载荷（用户名 + 角色 + 会话版本号）。 */
     public record JwtPrincipal(String username, String role, int tokenVersion) {
@@ -51,9 +56,14 @@ public class JwtUtil {
                    Environment environment) {
         boolean isProd = environment != null && Arrays.stream(environment.getActiveProfiles())
                 .anyMatch(p -> "prod".equalsIgnoreCase(p) || "production".equalsIgnoreCase(p));
-        if (secret == null || secret.isBlank() || DEFAULT_DEV_SECRET.equals(secret.trim())) {
+        String trimmed = secret == null ? "" : secret.trim();
+        boolean isWeak = trimmed.isEmpty()
+                || trimmed.length() < 32
+                || FORBIDDEN_PROD_SECRETS.contains(trimmed)
+                || trimmed.toLowerCase(Locale.ROOT).contains("change-me");
+        if (isWeak) {
             if (isProd) {
-                throw new IllegalStateException("生产环境禁止使用默认 JWT 密钥，请配置环境变量 JWT_SECRET（>=32 字节）");
+                throw new IllegalStateException("生产环境必须配置高强度随机 JWT_SECRET（>=32 字节且禁止占位符）");
             }
             log.warn("当前正在使用默认开发 JWT 密钥，请勿在生产环境直接使用");
         }

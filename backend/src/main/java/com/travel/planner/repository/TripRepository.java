@@ -28,7 +28,12 @@ public class TripRepository {
     }
 
     public record TripMeta(String id, String title, String destination, int days, String shareToken,
-                           TripPlan plan, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+                           TripPlan plan, OffsetDateTime createdAt, OffsetDateTime updatedAt, Long ownerId) {
+        /** 兼容旧 8 参构造器（未知 ownerId 时为 null）。 */
+        public TripMeta(String id, String title, String destination, int days, String shareToken,
+                        TripPlan plan, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+            this(id, title, destination, days, shareToken, plan, createdAt, updatedAt, null);
+        }
     }
 
     public TripRepository(JdbcTemplate jdbc) {
@@ -60,7 +65,7 @@ public class TripRepository {
     /** 按 ID + owner 或协作成员取完整行程元数据（含分享令牌与时间戳）。 */
     public Optional<TripMeta> findMetaOwned(String id, long ownerId) {
         return jdbc.query(
-                "SELECT id, title, destination, days, share_token, plan_json, created_at, updated_at " +
+                "SELECT id, title, destination, days, share_token, plan_json, created_at, updated_at, owner_id " +
                         "FROM trip WHERE id = ? AND (owner_id = ? OR EXISTS (SELECT 1 FROM trip_member m WHERE m.trip_id = trip.id AND m.user_id = ?))",
                 (rs, n) -> new TripMeta(
                         rs.getString("id"),
@@ -70,7 +75,8 @@ public class TripRepository {
                         rs.getString("share_token"),
                         fromJson(rs.getString("plan_json")),
                         rs.getObject("created_at", OffsetDateTime.class),
-                        rs.getObject("updated_at", OffsetDateTime.class)),
+                        rs.getObject("updated_at", OffsetDateTime.class),
+                        rs.getLong("owner_id")),
                 id, ownerId, ownerId).stream().findFirst();
     }
 

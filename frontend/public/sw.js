@@ -1,8 +1,8 @@
-/* 游迹（TripTrace）轻量 PWA Service Worker：仅缓存静态壳与只读行程 GET（网络优先），跳过鉴权/写请求/SSE */
+/* 游迹（TripTrace）轻量 PWA Service Worker：仅缓存静态壳与非高敏只读行程 GET（网络优先），登出/切账号清空用户缓存 */
 "use strict";
 
-const CACHE_STATIC = "triptrace-static-v1";
-const CACHE_TRIPS = "triptrace-trips-v1";
+const CACHE_STATIC = "triptrace-static-v2";
+const CACHE_TRIPS = "triptrace-trips-v2";
 
 const STATIC_ASSETS = [
   "/",
@@ -48,6 +48,17 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "CLEAR_USER_CACHE") {
+    event.waitUntil(
+      Promise.all([
+        caches.delete(CACHE_TRIPS),
+        caches.delete("triptrace-trips-v1"),
+      ])
+    );
+  }
+});
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
@@ -57,8 +68,14 @@ self.addEventListener("fetch", (event) => {
   if (accept.includes("text/event-stream")) return;
   if (url.pathname.startsWith("/api/auth/") || url.pathname.startsWith("/api/admin/")) return;
 
-  // 只读行程接口：网络优先，离线回退缓存
+  // 私密子接口（账单/成员/邀请/导出/分享/清单）与带认证请求绝不落盘进 SW 缓存，防止跨账号泄露
   if (url.pathname.startsWith("/api/trips")) {
+    if (/\/(expenses|members|invite|export|share|checklist|revisions)\b/.test(url.pathname)) {
+      return;
+    }
+    if (req.headers.get("authorization")) {
+      return;
+    }
     event.respondWith(
       fetch(req)
         .then((res) => {

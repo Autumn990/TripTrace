@@ -29,6 +29,11 @@ public class TripCollaborationController {
         return collaborationService.issueInvite(tripId);
     }
 
+    @DeleteMapping("/api/trips/{tripId}/invite")
+    public Map<String, Object> revokeInvite(@PathVariable String tripId) {
+        return collaborationService.revokeInvite(tripId);
+    }
+
     @PostMapping("/api/trips/join/{inviteToken}")
     public Map<String, Object> join(@PathVariable String inviteToken) {
         return collaborationService.joinByToken(inviteToken);

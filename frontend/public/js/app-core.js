@@ -124,3 +124,35 @@ async function uploadMediaImage(file) {
   }
   return compressImageToDataUrl(file);
 }
+
+/** 通用防抖函数，用于搜索输入框等高频输入场景。 */
+App.debounce = function debounce(fn, wait = 250) {
+  let timer = null;
+  return function debounced(...args) {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn.apply(this, args), wait);
+  };
+};
+
+/** 通用按钮防连点锁。 */
+App.withButtonLock = async function withButtonLock(btn, asyncFn) {
+  if (!btn) return asyncFn();
+  if (btn.disabled) return undefined;
+  btn.disabled = true;
+  try {
+    return await asyncFn();
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+/** 全局未捕获异步异常兜底，避免静默失败。 */
+window.addEventListener("unhandledrejection", (event) => {
+  const reason = event?.reason;
+  if (!reason || reason?.name === "AbortError") return;
+  console.error("[TripTrace unhandledrejection]", reason);
+  if (typeof App.toast === "function") {
+    const msg = reason?.message || "操作出现异常，请稍后重试";
+    App.toast(msg, "error");
+  }
+});

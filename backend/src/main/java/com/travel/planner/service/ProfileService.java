@@ -38,6 +38,7 @@ public class ProfileService {
     private final TravelPostRepository postRepository;
     private final TripRepository tripRepository;
     private final FavoriteRepository favoriteRepository;
+    private MediaStorageService mediaStorageService;
 
     public ProfileService(UserRepository userRepository,
                           TravelPostRepository postRepository,
@@ -47,6 +48,11 @@ public class ProfileService {
         this.postRepository = postRepository;
         this.tripRepository = tripRepository;
         this.favoriteRepository = favoriteRepository;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMediaStorageService(MediaStorageService mediaStorageService) {
+        this.mediaStorageService = mediaStorageService;
     }
 
     /** 当前用户完整资料与统计信息（统计数使用 COUNT(*) 而非加载全表大字段）。 */
@@ -121,7 +127,7 @@ public class ProfileService {
         return getMyProfile(existing.username());
     }
 
-    /** 上传并居中裁剪压缩用户头像（返回 DataURL 并持久化）。 */
+    /** 上传并居中裁剪压缩用户头像（优先通过 MediaStorageService 落盘返回受控 URL，避免 Base64 膨胀数据库）。 */
     public Map<String, Object> uploadAvatar(String username, MultipartFile file) {
         AppUser user = requireUser(username);
         if (file == null || file.isEmpty()) {
@@ -131,8 +137,10 @@ public class ProfileService {
             throw new IllegalArgumentException("头像图片不能超过 5MB");
         }
         BufferedImage src;
-        try {
-            src = ImageIO.read(file.getInputStream());
+        try (var in = file.getInputStream()) {
+            src = MediaStorageService.readImageSafely(in);
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (IOException e) {
             throw new IllegalArgumentException("无法读取图片文件，请换一张图片重试");
         }
@@ -140,9 +148,16 @@ public class ProfileService {
             throw new IllegalArgumentException("仅支持 PNG、JPG、JPEG、WEBP 或 GIF 图片格式");
         }
 
-        String dataUrl = cropAndEncodeJpeg(src);
-        userRepository.updateAvatar(user.username(), dataUrl);
-        return Map.of("avatarUrl", dataUrl);
+        String avatarUrl;
+        if (mediaStorageService != null) {
+            BufferedImage cropped = cropAvatarSquare(src);
+            Map<String, Object> stored = mediaStorageService.storeBufferedImage(cropped);
+            avatarUrl = String.valueOf(stored.get("url"));
+        } else {
+            avatarUrl = cropAndEncodeJpeg(src);
+        }
+        userRepository.updateAvatar(user.username(), avatarUrl);
+        return Map.of("avatarUrl", avatarUrl);
     }
 
     public static String validateAvatarUrl(String raw) {
@@ -168,7 +183,7 @@ public class ProfileService {
         throw new IllegalArgumentException("头像地址格式不支持");
     }
 
-    private static String cropAndEncodeJpeg(BufferedImage src) {
+    private static BufferedImage cropAvatarSquare(BufferedImage src) {
         int w = src.getWidth();
         int h = src.getHeight();
         int side = Math.min(w, h);
@@ -184,7 +199,11 @@ public class ProfileService {
         g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
         g.drawImage(cropped, 0, 0, AVATAR_SIZE, AVATAR_SIZE, null);
         g.dispose();
+        return target;
+    }
 
+    private static String cropAndEncodeJpeg(BufferedImage src) {
+        BufferedImage target = cropAvatarSquare(src);
         try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
             ImageIO.write(target, "jpg", baos);
             return "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(baos.toByteArray());
@@ -195,7 +214,7 @@ public class ProfileService {
 
     private AppUser requireUser(String username) {
         if (username == null || username.isBlank()) {
-            throw new IllegalStateException("请先登录");
+            throw new com.travel.planner.exception.UnauthorizedException("请先登录");
         }
         return userRepository.findByUsername(username.trim())
                 .orElseThrow(() -> new IllegalArgumentException("用户不存在"));

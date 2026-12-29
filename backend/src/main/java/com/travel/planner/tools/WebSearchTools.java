@@ -32,6 +32,7 @@ public class WebSearchTools {
 
     private final HttpClient httpClient;
     private final ObjectMapper mapper;
+    private com.travel.planner.service.MediaStorageService mediaStorageService;
 
     public WebSearchTools() {
         this(new ObjectMapper());
@@ -44,6 +45,11 @@ public class WebSearchTools {
                 .connectTimeout(Duration.ofSeconds(4))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMediaStorageService(com.travel.planner.service.MediaStorageService mediaStorageService) {
+        this.mediaStorageService = mediaStorageService;
     }
 
     @Tool(name = "search_travel_web", description = "当本地知识库未匹配到目的地或攻略时，根据用户问题联网搜索旅游目的地概况、热门区域、美食与交通贴士。")
@@ -178,17 +184,28 @@ public class WebSearchTools {
             }
             String finalUrl;
             try {
-                String hash = TicketTools.sha256Prefix16(q);
-                java.nio.file.Path dir = java.nio.file.Path.of("frontend", "public", "img", "poi");
-                java.nio.file.Files.createDirectories(dir);
-                try (var stream = java.nio.file.Files.list(dir)) {
-                    if (stream.count() >= 500) {
-                        return "暂未保存更多「" + q + "」本地风景缓存图片。";
+                if (mediaStorageService != null) {
+                    var stored = mediaStorageService.storeImageBytes(imgBytes);
+                    finalUrl = String.valueOf(stored.get("url"));
+                } else {
+                    String hash = TicketTools.sha256Prefix16(q);
+                    java.nio.file.Path dir = java.nio.file.Path.of("frontend", "public", "img", "poi");
+                    java.nio.file.Files.createDirectories(dir);
+                    try (var stream = java.nio.file.Files.list(dir)) {
+                        if (stream.count() >= 500) {
+                            return "暂未保存更多「" + q + "」本地风景缓存图片。";
+                        }
                     }
+                    java.nio.file.Path target = dir.resolve("scenic-" + hash + ".jpg");
+                    java.nio.file.Path tmp = java.nio.file.Files.createTempFile(dir, "scenic-", ".tmp");
+                    try {
+                        java.nio.file.Files.write(tmp, imgBytes);
+                        java.nio.file.Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    } finally {
+                        java.nio.file.Files.deleteIfExists(tmp);
+                    }
+                    finalUrl = "img/poi/scenic-" + hash + ".jpg";
                 }
-                java.nio.file.Path target = dir.resolve("scenic-" + hash + ".jpg");
-                java.nio.file.Files.write(target, imgBytes);
-                finalUrl = "img/poi/scenic-" + hash + ".jpg";
             } catch (Exception e) {
                 return "缓存「" + q + "」风景图片失败：" + e.getMessage();
             }

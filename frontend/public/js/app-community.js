@@ -434,8 +434,8 @@ function renderPostImageGallery() {
     const safeSrc = App.safeUrl ? App.safeUrl(src) : src;
     return `<div style="position:relative;width:64px;height:48px;border-radius:var(--radius-sm);overflow:hidden;border:2px solid ${isCover ? "var(--color-accent)" : "var(--color-border)"};cursor:pointer" data-post-img-idx="${idx}" title="${isCover ? "当前封面" : "点击设为封面"}">
       <img src="${App.esc(safeSrc)}" alt="配图 ${idx + 1}" style="width:100%;height:100%;object-fit:cover;display:block">
-      ${isCover ? `<span style="position:absolute;left:2px;bottom:2px;font-size:10px;line-height:1;padding:2px 4px;border-radius:var(--radius-sm);background:var(--color-accent);color:var(--color-on-accent)">封面</span>` : ""}
-      <button type="button" data-post-img-del="${idx}" aria-label="移除图片" style="position:absolute;right:2px;top:2px;width:16px;height:16px;border-radius:999px;border:none;background:var(--color-surface);color:var(--color-text);font-size:11px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center">×</button>
+      ${isCover ? `<span style="position:absolute;left:2px;bottom:2px;font-size:10px;line-height:1;padding:2px 4px;border-radius:var(--radius-sm);background:var(--color-accent);color:var(--color-accent-on)">封面</span>` : ""}
+      <button type="button" data-post-img-del="${idx}" aria-label="移除图片" style="position:absolute;right:2px;top:2px;width:16px;height:16px;border-radius:999px;border:none;background:var(--color-card);color:var(--color-text);font-size:11px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center">×</button>
     </div>`;
   }).join("");
   wrap.querySelectorAll("[data-post-img-del]").forEach((btn) => {
@@ -1014,8 +1014,12 @@ function bindProfileAndPosts() {
   $("#btnCheckStatus")?.addEventListener("click", () => loadServiceStatus(true));
   $("#btnClearCache")?.addEventListener("click", () => {
     if (!requireLogin("清理缓存设置")) return;
-    ["travelCurrentTrip", "travelFavorites", "travelWsDraftId"].forEach((k) => localStorage.removeItem(k));
+    ["travelCurrentTrip", "travelFavorites", "travelWsDraftId", "travelCustomCoversV1"].forEach((k) => localStorage.removeItem(k));
     App.state.tripId = null; App.state.tripPlan = null; App.state.tripDetail = null;
+    if ("caches" in window) {
+      caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))).catch(() => {});
+    }
+    try { navigator.serviceWorker?.controller?.postMessage({ type: "CLEAR_USER_CACHE" }); } catch {}
     updateCacheSizeLabel();
     App.toast("已清除本地临时缓存", "success");
   });

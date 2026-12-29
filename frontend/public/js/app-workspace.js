@@ -461,11 +461,11 @@ async function sendWorkspaceMessage(customText) {
     const list = $("#wsMessages");
     if (list) {
       const userDiv = document.createElement("div");
-      userDiv.className = "ws-msg ws-msg-user";
+      userDiv.className = "ws-msg user";
       userDiv.innerHTML = `<div class="ws-msg-bubble">${App.esc(text)}</div>`;
       list.appendChild(userDiv);
       const aiDiv = document.createElement("div");
-      aiDiv.className = "ws-msg ws-msg-ai";
+      aiDiv.className = "ws-msg assistant";
       aiDiv.innerHTML = `<div class="ws-msg-avatar"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg></div>
         <div class="ws-msg-bubble">在为您规划行程之前，请先确认「基础行程偏好」中的以下信息：<br>
         1. <strong>目的地</strong>（如：庐山、杭州、成都）<br>
@@ -482,12 +482,14 @@ async function sendWorkspaceMessage(customText) {
     return;
   }
 
-  // 深度查证模式：先走多步查证流，完成后提供一键结构化生成行程
+  // 深度查证模式：修复 abortCtrl TDZ 必崩问题，并完整对齐后端 AgentService SSE 事件契约
   if ($("#wsDeepMode")?.checked) {
     if (!customText && input) input.value = "";
+    const abortCtrl = new AbortController();
+    wsStreamAbortCtrl = abortCtrl;
     appendWsMsg("user", text);
     const aiDiv = document.createElement("div");
-    aiDiv.className = "ws-msg ws-msg-ai";
+    aiDiv.className = "ws-msg assistant";
     aiDiv.innerHTML = `<div class="ws-msg-avatar"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg></div>
       <div class="ws-msg-bubble"><div class="ws-deep-status hint">正在深度查证攻略与景点信息…</div><div class="ws-deep-text" style="white-space:pre-wrap;margin-top:6px"></div></div>`;
     $("#wsMessages")?.appendChild(aiDiv);
@@ -496,20 +498,43 @@ async function sendWorkspaceMessage(customText) {
     let fullText = "";
     setWsBusyUi(true);
     try {
-      await App.api.agent.stream({ goal: text, conversationId: App.state.conversationId, model: "auto" }, (evt, data) => {
-        if (evt === "thought" || evt === "action" || evt === "observation" || evt === "status") {
-          const msg = typeof data === "string" ? data : (data?.text || data?.message || data?.tool || "");
-          if (statusEl && msg) statusEl.textContent = String(msg).slice(0, 120);
-        } else if (evt === "token" || evt === "answer") {
-          const chunk = typeof data === "string" ? data : (data?.text || data?.content || "");
-          fullText += chunk;
-          if (bodyEl) bodyEl.textContent = fullText;
-        } else if (evt === "done" && data?.content && !fullText) {
-          fullText = String(data.content);
-          if (bodyEl) bodyEl.textContent = fullText;
-        }
-      }, abortCtrl.signal);
-      if (statusEl) statusEl.textContent = "深度查证已完成";
+      await App.api.agent.stream(
+        { goal: text, sessionId: App.state.conversationId, model: "auto" },
+        (evt, data) => {
+          if (evt === "round") {
+            const r = typeof data === "object" ? (data?.round ?? "") : data;
+            if (statusEl) statusEl.textContent = `正在执行第 ${r} 轮查证…`;
+          } else if (evt === "thought") {
+            const msg = typeof data === "string" ? data : (data?.content || data?.text || "");
+            if (statusEl && msg) statusEl.textContent = "思考：" + String(msg).slice(0, 120);
+          } else if (evt === "action") {
+            const calls = Array.isArray(data?.calls) ? data.calls.map((c) => c?.name).filter(Boolean).join("、") : "";
+            if (statusEl) statusEl.textContent = calls ? `调用工具：${calls}` : "正在调用查询工具…";
+          } else if (evt === "observation") {
+            const msg = typeof data === "string" ? data : (data?.content || "");
+            if (statusEl && msg) statusEl.textContent = "已获取结果：" + String(msg).slice(0, 100);
+          } else if (evt === "clarify") {
+            if (data?.sessionId) App.state.conversationId = data.sessionId;
+            fullText = String(data?.question || data?.content || "请补充更多偏好信息");
+            if (bodyEl) bodyEl.textContent = fullText;
+            if (statusEl) statusEl.textContent = "需要您补充信息";
+          } else if (evt === "final" || evt === "token" || evt === "answer") {
+            const chunk = typeof data === "string" ? data : (data?.content || data?.text || "");
+            fullText = evt === "final" ? String(chunk) : (fullText + chunk);
+            if (bodyEl) bodyEl.textContent = fullText;
+          } else if (evt === "done" && data?.content && !fullText) {
+            fullText = String(data.content);
+            if (bodyEl) bodyEl.textContent = fullText;
+          } else if (evt === "error") {
+            const errMsg = typeof data === "string" ? data : (data?.message || "深度查证失败");
+            if (statusEl) statusEl.textContent = "深度查证出错：" + errMsg;
+          }
+        },
+        abortCtrl.signal
+      );
+      if (statusEl && !statusEl.textContent.startsWith("深度查证出错") && !statusEl.textContent.startsWith("需要您补充")) {
+        statusEl.textContent = "深度查证已完成";
+      }
       if (fullText.trim()) {
         const convertBtn = document.createElement("button");
         convertBtn.type = "button";
@@ -535,8 +560,9 @@ async function sendWorkspaceMessage(customText) {
         aiDiv.querySelector(".ws-msg-bubble")?.appendChild(convertBtn);
       }
     } catch (err) {
-      if (statusEl) statusEl.textContent = "深度查证中断：" + err.message;
+      if (statusEl) statusEl.textContent = err?.name === "AbortError" ? "已停止深度查证" : ("深度查证中断：" + err.message);
     } finally {
+      if (wsStreamAbortCtrl === abortCtrl) wsStreamAbortCtrl = null;
       setWsBusyUi(false);
     }
     return;
@@ -1360,18 +1386,20 @@ function bindWorkspace() {
         listEl.innerHTML = `<p class="hint">暂无历史规划对话记录</p>`;
         return;
       }
-      listEl.innerHTML = items.map((c) => `
+      listEl.innerHTML = items.map((c) => {
+        const cid = c.id || c.conversationId || "";
+        return `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--color-border);border-radius:var(--radius-sm)">
           <div style="min-width:0;flex:1">
-            <div style="font-weight:var(--font-weight-medium);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${App.esc(c.title || c.lastMessage || c.conversationId)}</div>
+            <div style="font-weight:var(--font-weight-medium);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${App.esc(c.title || c.lastMessage || cid)}</div>
             <div class="hint num">${App.esc(App.ui.fmtDate(c.updatedAt || c.createdAt))} · ${App.esc(c.messageCount ?? 0)} 条消息</div>
           </div>
           <div style="display:flex;gap:8px;flex-shrink:0">
-            <button class="btn small primary" type="button" data-hist-open="${App.esc(c.conversationId)}">恢复</button>
-            <button class="btn small danger-text" type="button" data-hist-del="${App.esc(c.conversationId)}">删除</button>
+            <button class="btn small primary" type="button" data-hist-open="${App.esc(cid)}">恢复</button>
+            <button class="btn small danger-text" type="button" data-hist-del="${App.esc(cid)}">删除</button>
           </div>
-        </div>
-      `).join("");
+        </div>`;
+      }).join("");
       listEl.querySelectorAll("[data-hist-open]").forEach((b) => {
         b.addEventListener("click", async () => {
           const cid = b.dataset.histOpen;
@@ -1382,7 +1410,7 @@ function bindWorkspace() {
             const host = $("#wsMessages");
             if (host) {
               host.innerHTML = "";
-              (msgs || []).forEach((m) => appendWsMsg(m.role === "user" ? "user" : "ai", m.content || m.text || ""));
+              (msgs || []).forEach((m) => appendWsMsg(m.role === "user" ? "user" : "assistant", m.content || m.text || ""));
             }
             try {
               const draft = await App.api.workspace.getDraftByConversation(cid);

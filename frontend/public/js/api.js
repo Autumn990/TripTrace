@@ -159,25 +159,33 @@ App.consumeSSE = async function consumeSSE(url, body, onEvent, signal) {
   let buffer = "";
   let eventName = "message";
   try {
+    const flushLine = (rawLine) => {
+      const line = rawLine.replace(/\r$/, "");
+      if (!line) {
+        eventName = "message";
+      } else if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        const raw = line.slice(5).trim();
+        let data;
+        try { data = JSON.parse(raw); } catch { data = raw; }
+        onEvent(eventName, data);
+      }
+    };
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       let idx;
       while ((idx = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, idx).replace(/\r$/, "");
+        const line = buffer.slice(0, idx);
         buffer = buffer.slice(idx + 1);
-        if (!line) {
-          eventName = "message";
-        } else if (line.startsWith("event:")) {
-          eventName = line.slice(6).trim();
-        } else if (line.startsWith("data:")) {
-          const raw = line.slice(5).trim();
-          let data;
-          try { data = JSON.parse(raw); } catch { data = raw; }
-          onEvent(eventName, data);
-        }
+        flushLine(line);
       }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      buffer.split("\n").forEach(flushLine);
     }
   } finally {
     try { reader.releaseLock(); } catch { /* 忽略 */ }
@@ -186,11 +194,17 @@ App.consumeSSE = async function consumeSSE(url, body, onEvent, signal) {
 
 /* ================= 分模块后端接口封装 ================= */
 
+/** 统一构造只读分享链接（使用 hash 路由确保静态托管环境无 404）。 */
+App.buildShareUrl = function buildShareUrl(token) {
+  return `${location.origin}${location.pathname}#/share/${encodeURIComponent(token || "")}`;
+};
+
 App.api = {
   auth: {
     captcha: () => App.getJSON("/api/auth/captcha"),
     login: (body) => App.postJSON("/api/auth/login", body),
     register: (body) => App.postJSON("/api/auth/register", body),
+    logout: () => App.postJSON("/api/auth/logout", {}),
     me: () => App.getJSON("/api/auth/me"),
     securityQuestion: (username) => App.getJSON("/api/auth/security-question?username=" + encodeURIComponent(username)),
     saveSecurityQuestion: (body) => App.postJSON("/api/auth/security-question", body),
@@ -230,6 +244,7 @@ App.api = {
     collab: {
       members: (tripId) => App.getJSON(`/api/trips/${encodeURIComponent(tripId)}/members`),
       invite: (tripId) => App.postJSON(`/api/trips/${encodeURIComponent(tripId)}/invite`, {}),
+      revokeInvite: (tripId) => App.delJSON(`/api/trips/${encodeURIComponent(tripId)}/invite`),
       join: (token) => App.postJSON(`/api/trips/join/${encodeURIComponent(token)}`, {}),
       removeMember: (tripId, userId) => App.delJSON(`/api/trips/${encodeURIComponent(tripId)}/members/${encodeURIComponent(userId)}`),
     },

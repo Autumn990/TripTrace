@@ -10,7 +10,8 @@ RUN mvn -q -B -DskipTests package
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 
-RUN apk add --no-cache font-noto-cjk \
+RUN apk add --no-cache fontconfig font-wqy-zenhei \
+    && fc-cache -fv \
     && addgroup -S app && adduser -S app -G app \
     && mkdir -p /app/data/uploads \
     && chown -R app:app /app

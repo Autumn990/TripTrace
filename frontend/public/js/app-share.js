@@ -115,7 +115,12 @@ async function loadPublicSharePage(token) {
     if (mapEl && pts.length && window.L) {
       if (shareMapInstance) { try { shareMapInstance.remove(); } catch {} shareMapInstance = null; }
       shareMapInstance = L.map(mapEl).setView([pts[0].lat, pts[0].lng], 12);
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18 }).addTo(shareMapInstance);
+      // 使用与后端高德 GCJ-02 坐标同源的高德底图瓦片（避免 OSM 被墙及 300-600m 偏移）
+      L.tileLayer("https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}", {
+        subdomains: ["1", "2", "3", "4"],
+        maxZoom: 18,
+        attribution: "&copy; 高德地图",
+      }).addTo(shareMapInstance);
       const latlngs = pts.map((p) => [p.lat, p.lng]);
       pts.forEach((p, idx) => L.marker([p.lat, p.lng]).addTo(shareMapInstance).bindPopup(`${idx + 1}. ${App.esc(p.title)}`));
       L.polyline(latlngs).addTo(shareMapInstance);

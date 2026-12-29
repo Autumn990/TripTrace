@@ -102,7 +102,7 @@ public class TicketTools {
                 if (bytes.length <= 1024) {
                     throw new IOException("图片内容过小");
                 }
-                if (ImageIO.read(new ByteArrayInputStream(bytes)) == null) {
+                if (com.travel.planner.service.MediaStorageService.readImageSafely(new ByteArrayInputStream(bytes)) == null) {
                     throw new IOException("下载内容不是合法图片格式");
                 }
                 return bytes;

@@ -102,7 +102,7 @@ function bindTripCardEvents(root) {
       } else if (act === "share") {
         try {
           const data = await App.api.trips.issueShare(id);
-          const url = location.origin + "/share/" + data.token;
+          const url = App.buildShareUrl(data.token);
           try { await navigator.clipboard.writeText(url); App.toast("分享链接已复制", "success"); }
           catch { prompt("分享链接：", url); }
         } catch (err) { App.toast(err.message, "error"); }
@@ -221,7 +221,8 @@ function bindTripsToolbar() {
       renderFilteredTrips();
     });
   });
-  $("#tripsSearchInput")?.addEventListener("input", (e) => { tripsQuery = e.target.value.trim(); renderFilteredTrips(); });
+  const onTripsSearch = App.debounce((val) => { tripsQuery = val.trim(); renderFilteredTrips(); }, 200);
+  $("#tripsSearchInput")?.addEventListener("input", (e) => onTripsSearch(e.target.value));
   $("#btnTripsNew")?.addEventListener("click", () => {
     if (!requireLogin("新建行程")) return;
     initWorkspaceState(true);

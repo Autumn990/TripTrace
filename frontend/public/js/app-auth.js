@@ -21,7 +21,7 @@ function requireLogin(actionLabel = "使用该功能") {
 }
 
 function isAdminAccount() {
-  return App.state?.role === "ADMIN" || App.state?.username === "admin";
+  return App.state?.role === "ADMIN";
 }
 
 function applyProfileData(data) {
@@ -72,6 +72,13 @@ function clearAuthState() {
   localStorage.removeItem("travelCurrentTrip");
   localStorage.removeItem("travelWsDraftId");
   App.fav._cache = null;
+  if ("caches" in window) {
+    caches.delete("triptrace-trips-v1").catch(() => {});
+    caches.delete("triptrace-trips-v2").catch(() => {});
+  }
+  try {
+    navigator.serviceWorker?.controller?.postMessage({ type: "CLEAR_USER_CACHE" });
+  } catch {}
 }
 
 App.onUnauthorized = function onUnauthorized() {
@@ -204,7 +211,7 @@ async function onAuthSuccess(data, toastMsg, remember = true) {
     localStorage.removeItem("travelToken");
   }
   App.state.username = data.username;
-  App.state.role = data.role || (data.username === "admin" ? "ADMIN" : "USER");
+  App.state.role = data.role || "USER";
   App.state.displayName = data.username;
   App.state.securityConfigured = !!data.securityConfigured;
   try {
@@ -414,6 +421,9 @@ App.onSecurityRequired = function onSecurityRequired() {
 };
 
 function logout() {
+  if (App.state?.token && App.api?.auth?.logout) {
+    App.api.auth.logout().catch(() => {});
+  }
   const ah = $("#adminHost");
   if (ah) ah.innerHTML = "";
   if (App.ui.currentRoute() === "admin") App.ui.navigate("home");
@@ -516,7 +526,7 @@ async function loadAdminDestinations() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const list = await res.json();
     host.innerHTML = (list || []).map((d) => `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-surface)">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-card)">
         <div style="min-width:0">
           <div style="display:flex;align-items:center;gap:8px;font-weight:var(--font-weight-semibold)">
             <span>${App.esc(d.name)}</span>
@@ -665,6 +675,8 @@ function bindAccountMenu() {
       await App.api.auth.deleteAccount({ password });
       $("#deleteAccountDialog")?.close();
       clearAuthState();
+      updateUserChip(null);
+      renderSettingsAuth();
       App.toast("账号已永久注销", "success");
       App.ui.navigate("home");
     } catch (err) {

@@ -218,9 +218,25 @@ public class DestinationService {
         return s == null ? "" : s.trim();
     }
 
+    private static String normalizeItemType(String raw) {
+        if (raw == null) {
+            return "景点";
+        }
+        return switch (raw.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "sight", "attraction", "spot", "scenic", "landmark", "景点" -> "景点";
+            case "food", "restaurant", "dining", "meal", "snack", "cafe", "餐饮", "美食" -> "餐饮";
+            case "hotel", "stay", "accommodation", "lodging", "住宿", "酒店" -> "住宿";
+            case "transport", "transit", "flight", "train", "bus", "transfer", "交通" -> "交通";
+            case "shopping", "购物" -> "购物";
+            case "activity", "experience", "entertainment", "体验", "活动" -> "体验";
+            case "other", "其他" -> "其他";
+            default -> raw.trim();
+        };
+    }
+
     private static Item item(String time, String type, String title, String desc, String loc,
                              double cost, String tip, double lng, double lat, int minutes) {
-        return new Item(time, type, title, desc, loc, cost, tip, "generated", "精选路线模板",
+        return new Item(time, normalizeItemType(type), title, desc, loc, cost, tip, "generated", "精选路线模板",
                 null, lng, lat, minutes);
     }
 

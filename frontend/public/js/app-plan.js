@@ -35,13 +35,25 @@ function restoreCurrentTrip() {
   } catch { /* 忽略 */ }
 }
 
+let weatherLoadSeq = 0;
+let mapLoadSeq = 0;
+
+window.addEventListener("beforeunload", (e) => {
+  if (App.state?.tripEditMode) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+});
+
 async function loadWeatherInfo(city) {
   if (!city) return;
+  const seq = ++weatherLoadSeq;
   const card = $("#weatherCard");
   card.hidden = false;
   $("#weatherBody").innerHTML = '<span class="spin" role="status"></span>正在查询天气…';
   try {
     const w = await App.api.info.weather(city);
+    if (seq !== weatherLoadSeq) return;
     const casts = (w.forecast || []).slice(0, 4);
     if (!w.current && !casts.length) { $("#weatherBody").innerHTML = '<p class="hint">暂无天气数据。</p>'; return; }
     let html = `<div class="weather-now"><span class="temp num">${App.esc(w.current?.temperature ?? "--")}°</span>
@@ -54,6 +66,7 @@ async function loadWeatherInfo(city) {
     html += "</div>";
     $("#weatherBody").innerHTML = html;
   } catch (e) {
+    if (seq !== weatherLoadSeq) return;
     $("#weatherBody").innerHTML = `<p class="hint" data-state="error">${App.esc(e.message)}</p>
       <button id="btnWeatherRetry" class="btn small" type="button" style="margin-top:8px">重试</button>`;
     $("#btnWeatherRetry")?.addEventListener("click", () => loadWeatherInfo(city));
@@ -62,6 +75,7 @@ async function loadWeatherInfo(city) {
 
 async function loadMapInfo(city, plan) {
   if (!city) return;
+  const seq = ++mapLoadSeq;
   const mapCard = $("#mapCard");
   if ($("#mapCityPill")) $("#mapCityPill").textContent = city;
   mapCard.hidden = false;
@@ -92,12 +106,14 @@ async function loadMapInfo(city, plan) {
         needGeo.map((s) => App.api.info.geo(s.query).then((g) => (g && g.lng != null && g.lat != null
           ? { dayIndex: s.dayIndex, name: s.name, lng: Number(g.lng), lat: Number(g.lat) } : null)))
       );
+      if (seq !== mapLoadSeq) return;
       settled.forEach((res) => { if (res.status === "fulfilled" && res.value) points.push(res.value); });
     }
 
     let fallbackUrl = `https://uri.amap.com/search?keyword=${encodeURIComponent(city)}`;
     if (!points.length) {
       const cityGeo = await App.api.info.geo(city);
+      if (seq !== mapLoadSeq) return;
       if (cityGeo?.lng != null && cityGeo?.lat != null) {
         points.push({ dayIndex: 1, name: city, lng: Number(cityGeo.lng), lat: Number(cityGeo.lat) });
         fallbackUrl = `https://uri.amap.com/marker?position=${cityGeo.lng},${cityGeo.lat}&name=${encodeURIComponent(city)}`;
@@ -105,8 +121,10 @@ async function loadMapInfo(city, plan) {
     } else {
       fallbackUrl = `https://uri.amap.com/marker?position=${points[0].lng},${points[0].lat}&name=${encodeURIComponent(city)}`;
     }
+    if (seq !== mapLoadSeq) return;
     renderInteractiveMap(points, city, fallbackUrl, 0);
   } catch (e) {
+    if (seq !== mapLoadSeq) return;
     $("#mapBody").innerHTML = `<p class="hint" data-state="error">${App.esc(e.message)}</p>
       <button id="btnMapRetry" class="btn small" type="button" style="margin-top:8px">重试</button>`;
     $("#btnMapRetry")?.addEventListener("click", () => loadMapInfo(city, plan));
@@ -118,13 +136,13 @@ function loadWeather(city, plan) {
   loadMapInfo(city, plan);
 }
 
-function highlightItemCardByTitle(name) {
+function highlightItemCardByTitle(name, shouldScroll = false) {
   $$(".item-card.highlighted").forEach((el) => el.classList.remove("highlighted"));
   if (!name) return;
   const target = $$(".item-card").find((el) => el.querySelector(".item-title")?.textContent.trim() === name);
   if (target) {
     target.classList.add("highlighted");
-    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (shouldScroll) target.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 }
 
@@ -176,8 +194,8 @@ function renderInteractiveMap(points, city, fallbackUrl, filterDay = 0) {
     city,
     height: "240px",
     padding: [32, 32],
-    onPointClick: (p) => highlightItemCardByTitle(p.name),
-    onPointHover: (p) => highlightItemCardByTitle(p.name),
+    onPointClick: (p) => highlightItemCardByTitle(p.name, true),
+    onPointHover: (p) => highlightItemCardByTitle(p.name, false),
   });
   if (ctrl) {
     leafletMapInstance = ctrl.map;
@@ -309,7 +327,7 @@ function renderShareBox() {
   const detail = App.state.tripDetail;
   if (!box) return;
   if (!detail || !detail.shareToken) { box.hidden = true; box.innerHTML = ""; return; }
-  const url = location.origin + "/share/" + detail.shareToken;
+  const url = App.buildShareUrl(detail.shareToken);
   box.hidden = false;
   box.innerHTML = `<div><span>只读分享链接：</span><a class="share-link-text" href="${App.esc(url)}" target="_blank" rel="noopener">${App.esc(url)}</a></div>
     <div style="display:flex;gap:var(--space-2)">
@@ -517,12 +535,22 @@ async function loadPlanCollab() {
     });
     host.querySelectorAll("[data-collab-rm]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        if (!window.confirm("确定移除该协作成员吗？")) return;
+        const isSelf = btn.dataset.collabRm === String(data.members.find((m) => m.username === App.state.username)?.userId || "");
+        if (!window.confirm(isSelf ? "确定退出该行程的协作吗？" : "确定移除该协作成员吗？")) return;
+        btn.disabled = true;
         try {
           await App.api.trips.collab.removeMember(App.state.tripId, btn.dataset.collabRm);
+          if (isSelf && !data.isOwner) {
+            App.toast("已退出协作", "success");
+            App.ui.navigate("trips");
+            return;
+          }
           App.toast("已更新协作成员", "success");
           loadPlanCollab();
-        } catch (e) { App.toast(e.message, "error"); }
+        } catch (e) {
+          App.toast(e.message, "error");
+          btn.disabled = false;
+        }
       });
     });
   } catch (e) {
@@ -677,7 +705,7 @@ async function openShareExportDialog(ctx) {
         App.state.tripDetail.shareToken = token;
       }
     }
-    const shareUrl = location.origin + "/#/share/" + token;
+    const shareUrl = App.buildShareUrl(token);
     shareModalCtx.shareUrl = shareUrl;
     linkInput.value = shareUrl;
     $("#shareLinkHint").textContent = "任何持有链接的朋友均可免登录查看完整行程";

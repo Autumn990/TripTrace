@@ -28,7 +28,11 @@ public class AuthService {
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
     /** 已完成密保设置的用户名缓存（密保不支持清空，一旦配置即永久为真，消除拦截器每次请求查库）。 */
     private static final String SECURITY_RECOVERY_UNAVAILABLE = "无法通过密保找回，请检查信息后重试";
+    private static final Set<String> RESERVED_USERNAMES = Set.of("admin", "root", "system", "superadmin");
     private final Set<String> securityConfiguredUsers = ConcurrentHashMap.newKeySet();
+
+    /** 单次窄列查询的鉴权快照（不读取 avatar_url 等大字段）。 */
+    public record AuthSnapshot(int tokenVersion, String role, boolean banned) {}
 
     @org.springframework.beans.factory.annotation.Autowired
     public AuthService(UserRepository users, JwtUtil jwt, CaptchaService captchaService, JdbcTemplate jdbc,
@@ -48,9 +52,12 @@ public class AuthService {
         this(users, jwt, captchaService, null, new AuthAccountAttemptLimiter());
     }
 
-    /** 注册新用户：校验两次密码一致 + 图形验证码 + 用户名唯一，初始未配置密保。 */
+    /** 注册新用户：校验两次密码一致 + 图形验证码 + 保留名 + 用户名唯一，初始未配置密保。 */
     public AuthResponse register(RegisterRequest req) {
         String username = req.username().trim();
+        if (RESERVED_USERNAMES.contains(username.toLowerCase(Locale.ROOT))) {
+            throw new IllegalArgumentException("该用户名已被系统保留，请更换其他用户名");
+        }
         if (!req.password().equals(req.confirmPassword())) {
             throw new IllegalArgumentException("两次输入的密码不一致");
         }
@@ -67,6 +74,9 @@ public class AuthService {
     /** 兼容旧两参调用（保留给内部测试/扩展）。 */
     public AuthResponse register(AuthRequest req) {
         String username = req.username().trim();
+        if (RESERVED_USERNAMES.contains(username.toLowerCase(Locale.ROOT))) {
+            throw new IllegalArgumentException("该用户名已被系统保留，请更换其他用户名");
+        }
         if (users.existsByUsername(username)) {
             throw new IllegalArgumentException("用户名已存在");
         }
@@ -74,6 +84,48 @@ public class AuthService {
         String token = jwt.generate(username, "USER", 0);
         registerSession(username, token);
         return new AuthResponse(token, username, false, "USER");
+    }
+
+    /** 主动登出：递增 token_version 并立即吊销当前用户的所有活跃会话。 */
+    public void logout(String username) {
+        bumpTokenVersionAndRevokeSessions(username);
+    }
+
+    /**
+     * 合并查询 token_version / role / 封禁状态（单次窄列 SELECT，不加载 avatar_url）。
+     * 当 jdbc 可用时若查询异常则返回 null（fail-closed）；单测无 jdbc 时回退 users 仓储。
+     */
+    public AuthSnapshot loadAuthSnapshot(String username, String fallbackRole) {
+        if (username == null || username.isBlank()) return null;
+        String key = username.trim();
+        if (jdbc != null) {
+            try {
+                return jdbc.query(
+                        "SELECT COALESCE(token_version, 0) AS tv, COALESCE(role, 'USER') AS role, " +
+                                "COALESCE(status, 'ACTIVE') AS status, banned_until " +
+                                "FROM app_user WHERE username = ?",
+                        rs -> {
+                            if (!rs.next()) return null;
+                            int tv = rs.getInt("tv");
+                            String roleRaw = rs.getString("role");
+                            String role = (roleRaw == null || roleRaw.isBlank())
+                                    ? "USER" : roleRaw.trim().toUpperCase(Locale.ROOT);
+                            boolean banned = false;
+                            if ("BANNED".equalsIgnoreCase(rs.getString("status"))) {
+                                java.sql.Timestamp untilTs = rs.getTimestamp("banned_until");
+                                banned = (untilTs == null || untilTs.toInstant().isAfter(java.time.Instant.now()));
+                            }
+                            return new AuthSnapshot(tv, role, banned);
+                        },
+                        key
+                );
+            } catch (Exception e) {
+                return null;
+            }
+        }
+        String role = resolveEffectiveRole(key, fallbackRole);
+        if (role == null) return null;
+        return new AuthSnapshot(0, role, false);
     }
 
     /** 登录：验证密码并返回是否已配置密保与角色。 */

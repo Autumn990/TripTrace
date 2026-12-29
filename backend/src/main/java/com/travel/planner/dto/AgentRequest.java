@@ -1,6 +1,7 @@
 package com.travel.planner.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 /**
  * ReAct 规划 Agent 请求（SSE 流式）。
@@ -10,7 +11,7 @@ import jakarta.validation.constraints.NotBlank;
  */
 public record AgentRequest(
         /** 规划目标：一句自然语言旅行任务（如“帮我规划杭州三日亲子游”），必填，不允许为空白。 */
-        @NotBlank(message = "规划目标不能为空") String goal,
+        @NotBlank(message = "规划目标不能为空") @Size(max = 4000, message = "规划目标长度不能超过 4000 字") String goal,
         /** 模型标识：qwen（DashScope 在线）或 ollama（本地）；null/空白由紧凑构造器兜底为 qwen 并统一转小写。 */
         String model,
         /** ReAct 最大推理轮数；null 或 ≤0 时使用服务端配置 travel.agent.max-rounds（默认 8），超过 16 会被截断为 16。 */

@@ -368,10 +368,32 @@ public class TravelPostRepository {
         String id = "cmt-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         jdbc.update("INSERT INTO travel_post_comment(id, post_id, author_id, content) VALUES (?, ?, ?, ?)",
                 id, postId, authorId, content.trim());
-        return listComments(postId, authorId).stream()
-                .filter(c -> id.equals(c.id()))
-                .findFirst()
-                .orElseThrow();
+        return jdbc.queryForObject("""
+                SELECT c.id, c.post_id, c.author_id, c.content, c.created_at,
+                       u.username AS author_username,
+                       COALESCE(u.nickname, '') AS author_nickname,
+                       COALESCE(u.avatar_url, '') AS author_avatar
+                FROM travel_post_comment c
+                JOIN app_user u ON u.id = c.author_id
+                WHERE c.id = ?
+                """,
+                (rs, n) -> {
+                    String uname = rs.getString("author_username");
+                    String nick = rs.getString("author_nickname");
+                    String display = (nick != null && !nick.isBlank()) ? nick.trim() : uname;
+                    return new PostCommentVO(
+                            rs.getString("id"),
+                            rs.getString("post_id"),
+                            uname,
+                            display,
+                            nullToEmpty(rs.getString("author_avatar")),
+                            rs.getString("content"),
+                            0,
+                            false,
+                            true,
+                            rs.getObject("created_at", OffsetDateTime.class));
+                },
+                id);
     }
 
     public record CommentPostAccess(String visibility, long authorId) {

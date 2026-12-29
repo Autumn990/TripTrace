@@ -88,7 +88,11 @@ public class RouteOptimizationService {
             String note = savedKm > 0
                     ? String.format("一键顺路重排（节省约 %.1f 公里）", savedKm)
                     : "一键顺路重排";
-            detail = tripService.updateOwned(tripId, new TripUpdateRequest(next, note, true, null));
+            int expectedVersion = tripRepository.maxVersion(tripId);
+            if (expectedVersion <= 0) {
+                throw new IllegalArgumentException("行程版本异常，请刷新后重试");
+            }
+            detail = tripService.updateOwned(tripId, new TripUpdateRequest(next, note, true, expectedVersion));
         } else {
             detail = tripService.getDetail(tripId);
         }

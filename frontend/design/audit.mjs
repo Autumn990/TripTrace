@@ -14,6 +14,7 @@ const targets = [
   "public/js/api.js",
   "public/js/qr-encoder.js",
   "public/js/ui.js",
+  "public/js/map-cartoon.js",
   "public/js/admin.js",
   "public/js/app-core.js",
   "public/js/app-auth.js",
@@ -83,15 +84,38 @@ for (const rel of targets) {
 }
 
 const cssPath = resolve(frontendRoot, "public/css/style.css");
+const tokensPath = resolve(frontendRoot, "public/css/tokens.generated.css");
+const htmlPath = resolve(frontendRoot, "public/index.html");
 if (existsSync(cssPath)) {
   const css = readFileSync(cssPath, "utf8");
+  const html = existsSync(htmlPath) ? readFileSync(htmlPath, "utf8") : "";
+  const hasTokensLink = /tokens\.generated\.css/.test(css) || /tokens\.generated\.css/.test(html);
   for (const [name, re] of [
     ["::selection", /::selection/],
     [":focus-visible", /:focus-visible/],
     ["prefers-reduced-motion", /prefers-reduced-motion/],
-    ["token import", /tokens\.generated\.css/],
   ]) {
     if (!re.test(css)) issues.push({ file: "css/style.css", line: "-", code: "missing:" + name, detail: "" });
+  }
+  if (!hasTokensLink) issues.push({ file: "css/style.css", line: "-", code: "missing:token import", detail: "" });
+
+  // 检查所有引用的 var(--...) 是否均已定义于 tokens.generated.css 或 style.css
+  const definedVars = new Set();
+  for (const defSrc of [tokensPath, cssPath]) {
+    if (!existsSync(defSrc)) continue;
+    const defText = readFileSync(defSrc, "utf8");
+    for (const m of defText.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) definedVars.add(m[1]);
+  }
+  for (const rel of targets) {
+    if (!rel.endsWith(".css") && !rel.endsWith(".js")) continue;
+    const abs = resolve(frontendRoot, rel);
+    if (!existsSync(abs)) continue;
+    const lines = readFileSync(abs, "utf8").split(/\r?\n/);
+    lines.forEach((line, i) => {
+      for (const m of line.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)) {
+        if (!definedVars.has(m[1])) add(rel, i + 1, "undefined-css-var", m[1]);
+      }
+    });
   }
 }
 

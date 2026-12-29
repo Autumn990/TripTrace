@@ -37,6 +37,7 @@ public record WorkspacePlanRequest(
     /** 顶部轻量偏好条参数（全部可选，缺省由自然语言推断）。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Preferences(
+            String origin,
             String destination,
             Integer days,
             String travelers,
@@ -45,5 +46,10 @@ public record WorkspacePlanRequest(
             String pace,
             List<String> interests
     ) {
+        /** 兼容旧 7 参构造器（未传出发地时为 null）。 */
+        public Preferences(String destination, Integer days, String travelers, Double budget,
+                           String startDate, String pace, List<String> interests) {
+            this(null, destination, days, travelers, budget, startDate, pace, interests);
+        }
     }
 }

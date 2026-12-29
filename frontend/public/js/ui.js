@@ -65,7 +65,7 @@ App.ui.applyRoute = function applyRoute(route) {
   const loc = App.ui.parseLocation();
   let activeRoute = route || loc.route;
   const authPending = !!(App.state?.token && !App.state?.username);
-  const isAdmin = App.state?.role === "ADMIN" || App.state?.username === "admin";
+  const isAdmin = App.state?.role === "ADMIN";
   if (!authPending) {
     if (isAdmin && !String(activeRoute).startsWith("admin") && activeRoute !== "share") {
       location.hash = "#/admin/overview";
@@ -88,6 +88,8 @@ App.ui.applyRoute = function applyRoute(route) {
     if (active) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
+  const mainEl = document.getElementById("main");
+  if (mainEl) mainEl.scrollTop = 0;
   window.scrollTo({ top: 0 });
   if (typeof App.onRouteEnter === "function") App.onRouteEnter(activeRoute, loc);
 };

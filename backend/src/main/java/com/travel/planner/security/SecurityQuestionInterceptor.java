@@ -27,9 +27,8 @@ public class SecurityQuestionInterceptor implements HandlerInterceptor {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
             if (!authService.isSecurityConfigured(auth.getName())) {
-                response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                response.setContentType("application/json;charset=UTF-8");
-                response.getWriter().write("{\"error\":\"请先设置密保问题后再使用系统\",\"code\":\"SECURITY_QUESTION_REQUIRED\"}");
+                ApiErrorWriter.write(response, HttpServletResponse.SC_FORBIDDEN,
+                        "SECURITY_QUESTION_REQUIRED", "请先设置密保问题后再使用系统");
                 return false;
             }
         }

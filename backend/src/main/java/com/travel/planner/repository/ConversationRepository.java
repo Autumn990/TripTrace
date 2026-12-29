@@ -92,11 +92,12 @@ public class ConversationRepository {
         return n == null ? 0L : n;
     }
 
-    /** 分页会话摘要列表（含标题与最新消息预览）。 */
+    /** 分页会话摘要列表（含标题、最新消息预览与消息条数）。 */
     public List<ConversationSummaryVO> listSummariesByOwner(long ownerId, int page, int size) {
         int offset = (Math.max(1, page) - 1) * Math.max(1, size);
         return jdbc.query(
                 "SELECT c.id, c.title, c.created_at, c.updated_at, " +
+                        "(SELECT COUNT(*) FROM chat_message m WHERE m.conversation_id = c.id) AS msg_count, " +
                         "COALESCE((SELECT left(m.content, 120) FROM chat_message m " +
                         "          WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1), '') AS last_msg " +
                         "FROM conversation c WHERE c.owner_id = ? ORDER BY c.updated_at DESC LIMIT ? OFFSET ?",
@@ -104,6 +105,7 @@ public class ConversationRepository {
                         rs.getString("id"),
                         rs.getString("title") == null ? "" : rs.getString("title"),
                         rs.getString("last_msg"),
+                        rs.getInt("msg_count"),
                         rs.getObject("created_at", OffsetDateTime.class),
                         rs.getObject("updated_at", OffsetDateTime.class)),
                 ownerId, size, offset);

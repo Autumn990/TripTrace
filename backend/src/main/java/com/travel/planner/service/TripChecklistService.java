@@ -9,6 +9,7 @@ import com.travel.planner.security.CurrentUser;
 import com.travel.planner.security.ForbiddenException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +35,7 @@ public class TripChecklistService {
         this.authService = authService;
     }
 
+    @Transactional
     public List<Map<String, Object>> listOrSeed(String tripId) {
         long uid = requireUserId();
         TripPlan plan = loadAccessiblePlan(tripId, uid);
@@ -41,21 +43,30 @@ public class TripChecklistService {
         if (!existing.isEmpty()) {
             return existing;
         }
-        List<SeedItem> seeds = buildSeedsFromPlan(plan);
-        int order = 0;
-        for (SeedItem s : seeds) {
-            String id = "chk-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-            jdbc.update(
-                    "INSERT INTO trip_checklist_item (id, trip_id, category, title, checked, sort_order) VALUES (?, ?, ?, ?, FALSE, ?)",
-                    id, tripId, s.category(), truncate(s.title(), 200), order++
-            );
+        // 原子抢占初始化标记：避免并发重复生成默认项，也避免用户清空全部待办后再次打开自动复活
+        int claimed = jdbc.update(
+                "UPDATE trip SET checklist_initialized = TRUE WHERE id = ? AND checklist_initialized = FALSE",
+                tripId
+        );
+        if (claimed == 1) {
+            List<SeedItem> seeds = buildSeedsFromPlan(plan);
+            int order = 0;
+            for (SeedItem s : seeds) {
+                String id = "chk-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+                jdbc.update(
+                        "INSERT INTO trip_checklist_item (id, trip_id, category, title, checked, sort_order) VALUES (?, ?, ?, ?, FALSE, ?)",
+                        id, tripId, s.category(), truncate(s.title(), 200), order++
+                );
+            }
         }
         return queryItems(tripId);
     }
 
+    @Transactional
     public List<Map<String, Object>> addItem(String tripId, String category, String title) {
         long uid = requireUserId();
         loadAccessiblePlan(tripId, uid);
+        jdbc.update("UPDATE trip SET checklist_initialized = TRUE WHERE id = ? AND checklist_initialized = FALSE", tripId);
         String cleanTitle = title == null ? "" : title.trim();
         if (cleanTitle.isEmpty()) {
             throw new IllegalArgumentException("请填写待办内容");

@@ -85,6 +85,16 @@ public class AuthController {
         );
     }
 
+    /** 主动登出：吊销当前用户会话与 JWT。 */
+    @PostMapping("/logout")
+    public Map<String, Object> logout() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
+            authService.logout(auth.getName());
+        }
+        return Map.of("ok", true);
+    }
+
     /** 已登录用户自助注销账号（管理员账号除外）。 */
     @PostMapping("/delete-account")
     public Map<String, Object> deleteAccount(@RequestBody Map<String, String> body) {

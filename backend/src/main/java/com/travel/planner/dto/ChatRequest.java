@@ -15,7 +15,7 @@ public record ChatRequest(
         /** 会话 ID：对话记忆的分区键；省略时由服务端自动生成唯一 ID，禁止共享公共默认会话。 */
         @Size(max = 64, message = "会话 ID 长度不能超过 64 个字符") String conversationId,
         /** 本轮用户消息内容，必填，不允许为空白；流式回复完成后写入对话记忆。 */
-        @NotBlank(message = "消息不能为空") String message,
+        @NotBlank(message = "消息不能为空") @Size(max = 4000, message = "单次消息长度不能超过 4000 字") String message,
         /** 模型选择：仅 ollama 会切到本地模型，其余（含兜底）走 auto/qwen。 */
         String model,        // qwen | ollama，按请求切换
         /** 是否启用攻略知识库（RAG）检索并把命中切片注入上下文；基本类型，前端 JSON 省略该字段时按 false 处理。 */
